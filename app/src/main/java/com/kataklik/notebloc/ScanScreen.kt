@@ -3,6 +3,8 @@ package com.kataklik.notebloc
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -13,9 +15,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,6 +101,14 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                     }
                 }
             }
+
+            // Tombol YuliusDoc di atas gambar hasil crop: preview dihitung ulang langsung saat diubah
+            if (s.phase == Phase.EDIT && !s.busy && s.progress == null && s.preview != null) {
+                YuliusDocToggle(
+                    on = s.yuliusDoc, processing = s.previewBusy, onToggle = { s.toggleYuliusDoc() },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                )
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -123,16 +136,24 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                 val chipColors = FilterChipDefaults.filterChipColors(
                     labelColor = white, selectedContainerColor = Teal, selectedLabelColor = white
                 )
+                if (s.yuliusDoc) {
+                    Text(
+                        "YuliusDoc aktif: filter & hilangkan bayangan sudah termasuk",
+                        color = Color(0xFF4DD0E1), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ScanFilter.entries) { f ->
                         FilterChip(
-                            selected = s.filter == f, colors = chipColors, label = { Text(f.label) },
+                            selected = s.filter == f && !s.yuliusDoc, enabled = !s.yuliusDoc,
+                            colors = chipColors, label = { Text(f.label) },
                             onClick = { s.filter = f; s.refreshPreview() }
                         )
                     }
                     item {
                         FilterChip(
-                            selected = s.cleanShadow, colors = chipColors, label = { Text("Hilangkan bayangan") },
+                            selected = s.cleanShadow && !s.yuliusDoc, enabled = !s.yuliusDoc,
+                            colors = chipColors, label = { Text("Hilangkan bayangan") },
                             onClick = { s.cleanShadow = !s.cleanShadow; s.refreshPreview() }
                         )
                     }
@@ -208,5 +229,26 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
 private fun MiniBtn(label: String, modifier: Modifier, onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = modifier.height(34.dp), contentPadding = PaddingValues(0.dp)) {
         Text(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
+    }
+}
+
+/** Pil on/off di pojok gambar. Spinner kecil muncul selama preview dihitung ulang. */
+@Composable
+private fun YuliusDocToggle(on: Boolean, processing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (on) Teal else Color(0xCC000000))
+            .toggleable(value = on, role = Role.Switch, onValueChange = { onToggle() })
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (processing) {
+            CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text("YuliusDoc", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(8.dp))
+        Text(if (on) "ON" else "OFF", color = if (on) Color.White else Color(0xFFB0BEC5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }

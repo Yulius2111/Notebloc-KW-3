@@ -47,6 +47,13 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     var brightness by mutableFloatStateOf(0f)
     var contrast by mutableFloatStateOf(1f)
 
+    /** Filter YuliusDoc (on/off). Menggantikan filter + "Hilangkan bayangan"; ikut dipakai di proses otomatis. */
+    var yuliusDoc by mutableStateOf(false)
+        private set
+    /** true selama preview sedang dihitung ulang (untuk indikator live preview). */
+    var previewBusy by mutableStateOf(false)
+        private set
+
     val remaining: Int get() = (sources.size - index - 1).coerceAtLeast(0)
 
     private var warped: Bitmap? = null
@@ -54,6 +61,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     private var job: Job? = null
     private var previewJob: Job? = null
     private var ticket = 0
+    private var previewTicket = 0
 
     // ---------- masuk / keluar ----------
 
@@ -73,8 +81,8 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     }
 
     fun discard() {
-        job?.cancel(); previewJob?.cancel(); ticket++
-        busy = false; progress = null; active = false; reEdit = false
+        job?.cancel(); previewJob?.cancel(); ticket++; previewTicket++
+        busy = false; previewBusy = false; progress = null; active = false; reEdit = false
         sources.clear(); results.clear()
         source = null; warped = null; previewBase = null; preview = null
         index = 0; phase = Phase.CROP
@@ -128,8 +136,8 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     }
 
     private fun goReview() {
-        job?.cancel(); ticket++
-        busy = false; progress = null; reEdit = false
+        job?.cancel(); previewJob?.cancel(); ticket++; previewTicket++
+        busy = false; previewBusy = false; progress = null; reEdit = false
         phase = Phase.REVIEW
         source = null; warped = null; previewBase = null; preview = null
     }
@@ -153,6 +161,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     fun confirmCrop() {
         val b = source ?: return
         val c = corners
+        cancelPreview()
         work {
             val (w, pb, pv) = withContext(Dispatchers.Default) {
                 val w = OpenCvProcessor.warpPerspective(b, c)
@@ -164,7 +173,9 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         }
     }
 
-    fun recrop() { if (phase == Phase.EDIT) phase = Phase.CROP }
+    private fun cancelPreview() { previewJob?.cancel(); previewTicket++; previewBusy = false }
+
+    fun recrop() { if (phase == Phase.EDIT) { cancelPreview(); phase = Phase.CROP } }
 
     /** Lewati halaman ini (mode normal) atau batalkan edit ulang. */
     fun skip() {
@@ -177,8 +188,13 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     private fun render(b: Bitmap): Bitmap {
         var r = b
         if (deskew) r = OpenCvExtra.autoDeskew(r)
-        if (cleanShadow) r = OpenCvExtra.removeShadows(r)
-        r = OpenCvProcessor.applyFilter(r, filter)
+        if (yuliusDoc) {
+            // YuliusDoc sudah mencakup normalisasi bayangan + peningkatan kontras, jadi filter lain dilewati
+            r = YuliusDoc.apply(r)
+        } else {
+            if (cleanShadow) r = OpenCvExtra.removeShadows(r)
+            r = OpenCvProcessor.applyFilter(r, filter)
+        }
         if (brightness != 0f || contrast != 1f || sharpen) {
             r = OpenCvExtra.adjustEnhance(r, brightness.toDouble(), contrast.toDouble(), sharpen)
         }
@@ -188,7 +204,21 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     fun refreshPreview() {
         val pb = previewBase ?: return
         previewJob?.cancel()
-        previewJob = scope.launch { preview = withContext(Dispatchers.Default) { render(pb) } }
+        val my = ++previewTicket
+        previewBusy = true
+        previewJob = scope.launch {
+            try {
+                preview = withContext(Dispatchers.Default) { render(pb) }
+            } finally {
+                if (my == previewTicket) previewBusy = false
+            }
+        }
+    }
+
+    /** Tombol YuliusDoc: nyalakan/matikan, preview langsung dihitung ulang. */
+    fun toggleYuliusDoc() {
+        yuliusDoc = !yuliusDoc
+        refreshPreview()
     }
 
     private fun saveRendered(w: Bitmap): File {
