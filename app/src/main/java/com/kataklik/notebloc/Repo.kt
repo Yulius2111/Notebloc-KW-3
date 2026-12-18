@@ -1,8 +1,6 @@
 package com.kataklik.notebloc
 
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,26 +63,15 @@ class Repo(private val ctx: Context) {
         dao.deleteFolders(ids)
     }
 
-    /** Buat PDF dari halaman JPEG kalau belum ada, lalu salin ke cache/share untuk dibagikan. */
+    /** PDF dibuat langsung dari JPEG halaman (tanpa decode), disalin ke cache/share untuk dibagikan. */
     suspend fun pdfForShare(d: DocumentEntity): File = withContext(Dispatchers.IO) {
-        val src = File(docDir(d.id), "doc.pdf")
-        if (!src.exists()) {
-            val pdf = PdfDocument()
-            pageFiles(d.id).forEachIndexed { i, f ->
-                val bmp = BitmapFactory.decodeFile(f.path)
-                if (bmp != null) {
-                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(bmp.width, bmp.height, i + 1).create())
-                    page.canvas.drawBitmap(bmp, 0f, 0f, null)
-                    pdf.finishPage(page)
-                    bmp.recycle()
-                }
-            }
-            src.outputStream().use { pdf.writeTo(it) }
-            pdf.close()
-        }
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
         val out = File(dir, d.title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf")
-        src.copyTo(out, overwrite = true)
+        out.outputStream().use { DocumentExporter.exportToPdf(pageFiles(d.id), it) }
         out
+    }
+
+    suspend fun exportPdfTo(d: DocumentEntity, uri: Uri) = withContext(Dispatchers.IO) {
+        ctx.contentResolver.openOutputStream(uri)?.use { DocumentExporter.exportToPdf(pageFiles(d.id), it) }
     }
 }

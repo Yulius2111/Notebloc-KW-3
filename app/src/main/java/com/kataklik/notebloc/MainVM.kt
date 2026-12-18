@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class SortBy { NAME, DATE }
 
@@ -24,6 +25,9 @@ data class UiState(
 
 class MainVM(app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)
+    val scan = ScanSession(app, viewModelScope)
+    var pendingCamera: File? = null
+    var pdfTarget: DocumentEntity? = null
     val currentId = MutableStateFlow<Long?>(null)
     val query = MutableStateFlow("")
     val sort = MutableStateFlow(SortBy.DATE)
@@ -75,8 +79,16 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 
     fun deleteDoc(d: DocumentEntity) = viewModelScope.launch { repo.deleteDoc(d) }
 
-    fun saveScan(pages: List<Uri>, pdf: Uri?) = viewModelScope.launch {
-        busy.value = true
-        try { repo.saveScan(pages, pdf, currentId.value) } finally { busy.value = false }
+    /** Simpan semua halaman hasil scan bulk sebagai satu dokumen di folder yang sedang dibuka. */
+    fun finishScan() {
+        val files = scan.resultFiles()
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            busy.value = true
+            try {
+                repo.saveScan(files.map { Uri.fromFile(it) }, null, currentId.value)
+                scan.discard()
+            } finally { busy.value = false }
+        }
     }
 }

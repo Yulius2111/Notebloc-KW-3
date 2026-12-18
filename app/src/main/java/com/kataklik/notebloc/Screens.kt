@@ -65,15 +65,20 @@ sealed interface Dlg {
 }
 
 @Composable
-fun App(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onShare: (DocumentEntity) -> Unit) {
+fun App(
+    vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit,
+    onShare: (DocumentEntity) -> Unit, onSavePdf: (DocumentEntity) -> Unit
+) {
     val openId by vm.openDocId.collectAsState()
     val st by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
     val doc = st.allDocs.find { it.id == openId }
     Box(Modifier.fillMaxSize()) {
-        if (doc != null) {
+        if (vm.scan.active) {
+            ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
+        } else if (doc != null) {
             BackHandler { vm.openDocId.value = null }
-            ViewerScreen(vm, doc, onBack = { vm.openDocId.value = null }, onShare = { onShare(doc) })
+            ViewerScreen(vm, doc, onBack = { vm.openDocId.value = null }, onShare = { onShare(doc) }, onSavePdf = { onSavePdf(doc) })
         } else {
             HomeScreen(vm, onScan, onGallery)
         }
@@ -166,7 +171,7 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (st.folders.isEmpty() && st.docs.isEmpty()) Text(
-                if (query.isBlank()) "Belum ada isi.\nKetuk tombol kamera untuk scan dokumen." else "Tidak ditemukan.",
+                if (query.isBlank()) "Belum ada isi.\nKamera: foto & scan.\nGaleri: pilih banyak foto sekaligus (bulk)." else "Tidak ditemukan.",
                 Modifier.align(Alignment.Center), color = Color.Gray, textAlign = TextAlign.Center
             )
             LazyVerticalGrid(columns = GridCells.Fixed(if (grid) 2 else 1), modifier = Modifier.fillMaxSize()) {
@@ -370,7 +375,7 @@ fun ConfirmDialog(msg: String, onDismiss: () -> Unit, onOk: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: () -> Unit) {
+fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: () -> Unit, onSavePdf: () -> Unit) {
     val pages = remember(doc.id, doc.pageCount) { vm.repo.pageFiles(doc.id) }
     val pager = rememberPagerState { pages.size }
     Scaffold(topBar = {
@@ -381,7 +386,10 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: (
             ),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
             title = { Text(doc.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            actions = { IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") } }
+            actions = {
+                TextButton(onClick = onSavePdf) { Text("Simpan PDF", color = Color.White) }
+                IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") }
+            }
         )
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().background(Color.Black)) {

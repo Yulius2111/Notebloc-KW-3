@@ -1,11 +1,12 @@
 package com.kataklik.notebloc
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -13,57 +14,71 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val vm: MainVM by viewModels()
 
-    private val scanner by lazy {
-        GmsDocumentScanning.getClient(
-            GmsDocumentScannerOptions.Builder()
-                .setGalleryImportAllowed(true)
-                .setPageLimit(100)
-                .setResultFormats(
-                    GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
-                    GmsDocumentScannerOptions.RESULT_FORMAT_PDF
-                )
-                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-                .build()
-        )
-    }
-
-    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == RESULT_OK) {
-            val res = GmsDocumentScanningResult.fromActivityResultIntent(r.data)
-            val pages = res?.pages?.map { it.imageUri }.orEmpty()
-            if (pages.isNotEmpty()) vm.saveScan(pages, res?.pdf?.uri)
-        }
-    }
-
+    // Galeri: pilih banyak foto sekaligus -> masuk antrean bulk
     private val pickLauncher = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        if (uris.isNotEmpty()) vm.saveScan(uris, null)
+        if (uris.isNotEmpty()) vm.scan.start(uris)
+    }
+
+    // Kamera: satu foto per ketukan, otomatis ditambahkan ke antrean sesi yang sedang berjalan
+    private val cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = vm.pendingCamera
+        vm.pendingCamera = null
+        if (ok && f != null && f.length() > 0) vm.scan.start(listOf(Uri.fromFile(f))) else f?.delete()
+    }
+
+    private val savePdfLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val d = vm.pdfTarget
+        if (uri != null && d != null) lifecycleScope.launch {
+            runCatching { vm.repo.exportPdfTo(d, uri) }
+                .onSuccess { Toast.makeText(this@MainActivity, "PDF tersimpan", Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(this@MainActivity, "Gagal simpan PDF: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!OpenCvProcessor.init()) Toast.makeText(this, "OpenCV gagal dimuat", Toast.LENGTH_LONG).show()
+        if (vm.pendingCamera == null) savedInstanceState?.getString("cam")?.let { vm.pendingCamera = File(it) }
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Teal)) {
-                App(vm, onScan = ::startScan, onGallery = ::pickImages, onShare = ::sharePdf)
+                App(
+                    vm, onScan = ::takePhoto, onGallery = ::pickImages,
+                    onShare = ::sharePdf, onSavePdf = ::savePdf
+                )
             }
         }
     }
 
-    private fun startScan() {
-        scanner.getStartScanIntent(this)
-            .addOnSuccessListener { scanLauncher.launch(IntentSenderRequest.Builder(it).build()) }
-            .addOnFailureListener { Toast.makeText(this, "Scanner gagal: ${it.message}", Toast.LENGTH_LONG).show() }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        vm.pendingCamera?.let { outState.putString("cam", it.path) }
+    }
+
+    private fun takePhoto() {
+        val dir = File(cacheDir, "camera").apply { mkdirs() }
+        val f = File(dir, "IMG_${System.currentTimeMillis()}.jpg")
+        vm.pendingCamera = f
+        try {
+            cameraLauncher.launch(FileProvider.getUriForFile(this, "$packageName.fileprovider", f))
+        } catch (e: ActivityNotFoundException) {
+            vm.pendingCamera = null
+            Toast.makeText(this, "Aplikasi kamera tidak ditemukan", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun pickImages() {
         pickLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    private fun savePdf(d: DocumentEntity) {
+        vm.pdfTarget = d
+        savePdfLauncher.launch(d.title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf")
     }
 
     private fun sharePdf(d: DocumentEntity) {

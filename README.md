@@ -1,7 +1,10 @@
 # Notebloc-KW (Kotlin native)
 
-Modul 1: folder (bersarang, warna, pindah, ganti nama, hapus, cari, urut, grid/list) + scan
-(Google ML Kit Document Scanner: crop sudut, perspektif, hapus bayangan, import galeri) + viewer halaman + bagikan PDF.
+Scanner: OpenCV (crop 8 titik, auto-deteksi sudut, filter Asli/Magic/Abu-abu/Hitam-Putih,
+hilangkan bayangan, luruskan, terang/kontras, pertajam).
 
-Build: push ke GitHub, workflow `build-apk.yml` menghasilkan APK (artifact).
-Butuh Google Play Services di HP (model scanner diunduh otomatis saat pertama kali scan).
+Bulk: pilih banyak foto dari galeri (atau tambah foto kamera berulang) -> crop & filter per halaman
+-> "Simpan & proses otomatis sisa" untuk memproses semua sisanya -> review (urutkan/edit/hapus) -> 1 dokumen.
+
+Folder bersarang, cari, urut, grid/list, viewer, bagikan / simpan PDF (A4).
+Build: push ke main, workflow `build.yml` menghasilkan APK.
