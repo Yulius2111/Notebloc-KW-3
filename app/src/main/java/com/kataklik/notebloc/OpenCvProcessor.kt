@@ -9,9 +9,9 @@ import org.opencv.imgproc.Imgproc
 import kotlin.math.hypot
 import kotlin.math.max
 
+/** Filter utama (pilih satu). YuliusDoc berdiri sendiri di YuliusDoc.kt. */
 enum class ScanFilter(val label: String) {
-    ORIGINAL("Asli"), DOC_COLOR("Dokumen"), RECEIPT_BW("Struk"),
-    MAGIC_COLOR("Magic"), GRAYSCALE("Abu-abu"), BLACK_WHITE("Hitam-Putih")
+    ORIGINAL("Asli"), MAGIC_COLOR("Magic"), GRAYSCALE("Abu-abu"), YULIUS_DOC("YuliusDoc")
 }
 
 /** Mengumpulkan Mat sementara lalu melepas memori native-nya (penting untuk proses bulk). */
@@ -105,8 +105,7 @@ object OpenCvProcessor {
 
     fun applyFilter(bitmap: Bitmap, filter: ScanFilter): Bitmap {
         if (filter == ScanFilter.ORIGINAL) return bitmap
-        if (filter == ScanFilter.DOC_COLOR) return DocumentEnhancer.enhanceColor(bitmap)
-        if (filter == ScanFilter.RECEIPT_BW) return DocumentEnhancer.enhanceBw(bitmap)
+        if (filter == ScanFilter.YULIUS_DOC) return YuliusDoc.apply(bitmap)
         return scoped {
             val src = mat(); Utils.bitmapToMat(bitmap, src)
             val dst = mat()
@@ -115,14 +114,6 @@ object OpenCvProcessor {
                     val gray = mat()
                     Imgproc.cvtColor(src, gray, Imgproc.COLOR_RGBA2GRAY)
                     Imgproc.cvtColor(gray, dst, Imgproc.COLOR_GRAY2RGBA)
-                }
-                ScanFilter.BLACK_WHITE -> {
-                    val gray = mat(); val bw = mat()
-                    Imgproc.cvtColor(src, gray, Imgproc.COLOR_RGBA2GRAY)
-                    Imgproc.adaptiveThreshold(
-                        gray, bw, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C, Imgproc.THRESH_BINARY, 21, 15.0
-                    )
-                    Imgproc.cvtColor(bw, dst, Imgproc.COLOR_GRAY2RGBA)
                 }
                 ScanFilter.MAGIC_COLOR -> {
                     val rgb = mat(); val lab = mat()
@@ -137,7 +128,7 @@ object OpenCvProcessor {
                     Imgproc.cvtColor(lab, rgb, Imgproc.COLOR_Lab2RGB)
                     Imgproc.cvtColor(rgb, dst, Imgproc.COLOR_RGB2RGBA)
                 }
-                ScanFilter.ORIGINAL, ScanFilter.DOC_COLOR, ScanFilter.RECEIPT_BW -> src.copyTo(dst)
+                ScanFilter.ORIGINAL, ScanFilter.YULIUS_DOC -> src.copyTo(dst)
             }
             dst.toBitmap()
         }

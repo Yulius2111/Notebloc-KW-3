@@ -1,7 +1,9 @@
 # Riset filter YuliusDoc
 
 Tujuan: hasil ala Notebloc/CamScanner. Kertas putih murni, bayangan hilang, tinta tetap terbaca.
-Filter berjalan setelah crop 8 titik, dan dipakai untuk live preview dan hasil simpan (juga "proses otomatis sisa").
+Filter berjalan setelah crop 8 titik sebagai salah satu filter utama (sejajar Asli/Magic/Abu-abu), dipakai untuk live preview dan hasil simpan (juga "proses otomatis sisa"). `YuliusDoc.kt` mandiri: tidak bergantung kode proyek lain dan mengembalikan gambar asli bila gagal.
+
+Catatan: kolom "enhanceColor lama" di tabel bawah adalah filter "Dokumen" lama yang sudah dihapus dari aplikasi.
 
 ## Dari catatan awal ke pipeline final
 

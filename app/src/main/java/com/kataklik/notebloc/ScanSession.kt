@@ -39,17 +39,13 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     var preview by mutableStateOf<Bitmap?>(null)
         private set
 
-    // Pengaturan ini dipertahankan antar halaman (nyaman untuk bulk)
-    var filter by mutableStateOf(ScanFilter.DOC_COLOR)
-    var cleanShadow by mutableStateOf(false)
-    var deskew by mutableStateOf(false)
+    // Pengaturan edit. Konsisten antar halaman dalam SATU sesi/batch, lalu kembali ke default
+    // saat sesi baru dimulai (lihat resetEditSettings). "Luruskan" selalu jalan otomatis di latar.
+    var filter by mutableStateOf(DEFAULT_FILTER)
     var sharpen by mutableStateOf(false)
     var brightness by mutableFloatStateOf(0f)
     var contrast by mutableFloatStateOf(1f)
 
-    /** Filter YuliusDoc (on/off). Menggantikan filter + "Hilangkan bayangan"; ikut dipakai di proses otomatis. */
-    var yuliusDoc by mutableStateOf(false)
-        private set
     /** true selama preview sedang dihitung ulang (untuk indikator live preview). */
     var previewBusy by mutableStateOf(false)
         private set
@@ -63,6 +59,13 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     private var ticket = 0
     private var previewTicket = 0
 
+    private fun resetEditSettings() {
+        filter = DEFAULT_FILTER
+        sharpen = false
+        brightness = 0f
+        contrast = 1f
+    }
+
     // ---------- masuk / keluar ----------
 
     fun start(uris: List<Uri>) {
@@ -70,6 +73,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         val first = sources.size
         if (!active) {
             dir.deleteRecursively(); dir.mkdirs()
+            resetEditSettings()          // sesi baru = pengaturan kembali default
             active = true; reEdit = false
         }
         sources.addAll(uris)
@@ -83,6 +87,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     fun discard() {
         job?.cancel(); previewJob?.cancel(); ticket++; previewTicket++
         busy = false; previewBusy = false; progress = null; active = false; reEdit = false
+        resetEditSettings()
         sources.clear(); results.clear()
         source = null; warped = null; previewBase = null; preview = null
         index = 0; phase = Phase.CROP
@@ -165,7 +170,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         work {
             val (w, pb, pv) = withContext(Dispatchers.Default) {
                 val w = OpenCvProcessor.warpPerspective(b, c)
-                val pb = BitmapUtils.scaleDown(w, 1280)
+                val pb = OpenCvExtra.autoDeskew(BitmapUtils.scaleDown(w, 1280))
                 Triple(w, pb, render(pb))
             }
             warped = w; previewBase = pb; preview = pv
@@ -185,16 +190,9 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         advance()
     }
 
+    /** Filter utama + Pertajam + Terang/Kontras. Input sudah diluruskan (lihat confirmCrop / saveRendered). */
     private fun render(b: Bitmap): Bitmap {
-        var r = b
-        if (deskew) r = OpenCvExtra.autoDeskew(r)
-        if (yuliusDoc) {
-            // YuliusDoc sudah mencakup normalisasi bayangan + peningkatan kontras, jadi filter lain dilewati
-            r = YuliusDoc.apply(r)
-        } else {
-            if (cleanShadow) r = OpenCvExtra.removeShadows(r)
-            r = OpenCvProcessor.applyFilter(r, filter)
-        }
+        var r = OpenCvProcessor.applyFilter(b, filter)
         if (brightness != 0f || contrast != 1f || sharpen) {
             r = OpenCvExtra.adjustEnhance(r, brightness.toDouble(), contrast.toDouble(), sharpen)
         }
@@ -215,18 +213,14 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         }
     }
 
-    /** Tombol YuliusDoc: nyalakan/matikan, preview langsung dihitung ulang. */
-    fun toggleYuliusDoc() {
-        yuliusDoc = !yuliusDoc
-        refreshPreview()
-    }
-
     private fun saveRendered(w: Bitmap): File {
         dir.mkdirs()
-        val out = render(w)
+        val straight = OpenCvExtra.autoDeskew(w)       // luruskan otomatis (resolusi penuh)
+        val out = render(straight)
         val f = File(dir, "page_${System.nanoTime()}.jpg")
         DocumentExporter.saveJpeg(f, out, 88)
-        if (out !== w) out.recycle()
+        if (out !== straight) out.recycle()
+        if (straight !== w) straight.recycle()
         return f
     }
 
@@ -303,5 +297,9 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         if (i !in results.indices || j !in results.indices) return
         val r = results[i]; results[i] = results[j]; results[j] = r
         val s = sources[i]; sources[i] = sources[j]; sources[j] = s
+    }
+
+    private companion object {
+        val DEFAULT_FILTER = ScanFilter.ORIGINAL
     }
 }

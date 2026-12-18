@@ -10,9 +10,13 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Filter "YuliusDoc": kertas jadi putih bersih, tinta (hitam, pensil tipis, pulpen berwarna, stabilo)
- * tetap terbaca. Dijalankan setelah crop; dipakai untuk live preview DAN hasil simpan, jadi
- * semua parameter dibuat relatif terhadap resolusi (preview 1280 px == hasil penuh 12 MP).
+ * Filter utama "YuliusDoc" (setara Asli / Magic / Abu-abu): kertas jadi putih bersih, tinta (hitam,
+ * pensil tipis, pulpen berwarna, stabilo) tetap terbaca. Dipakai untuk live preview DAN hasil simpan,
+ * jadi semua parameter relatif terhadap resolusi (preview 1280 px == hasil penuh 12 MP).
+ *
+ * MANDIRI: file ini tidak memakai kelas/fungsi proyek lain (hanya android + OpenCV). Helper memori
+ * dan konversi bitmap ada di bawah (private). Satu-satunya pintu masuk: [YuliusDoc.apply].
+ * Aman: bila terjadi error/OOM, [apply] mengembalikan gambar masukan apa adanya (tidak crash).
  *
  * Pipeline (semua di 8-bit agar hemat memori untuk foto 12 MP):
  *  1. Estimasi pencahayaan di salinan kecil (480 px): closing (hapus tinta) -> median -> isi area
@@ -40,7 +44,16 @@ object YuliusDoc {
     private const val SAT_MIN = 70.0
     private const val VAL_MIN = 60.0
 
-    fun apply(input: Bitmap): Bitmap = scoped {
+    /** Pintu masuk tunggal. Mengembalikan [input] bila pemrosesan gagal. */
+    fun apply(input: Bitmap): Bitmap = try {
+        process(input)
+    } catch (e: Exception) {
+        input
+    } catch (e: OutOfMemoryError) {
+        input
+    }
+
+    private fun process(input: Bitmap): Bitmap = scoped {
         val w = input.width
         val h = input.height
 
@@ -254,5 +267,26 @@ object YuliusDoc {
             if (acc > target) return i
         }
         return 255
+    }
+
+    // ---------- helper privat (sengaja tidak memakai MatScope/scoped milik file lain) ----------
+
+    /** Mengumpulkan Mat sementara lalu melepas memori native-nya saat selesai. */
+    private class MatScope : AutoCloseable {
+        private val all = ArrayList<Mat>()
+        fun mat(): Mat = Mat().also { all.add(it) }
+        fun <T : Mat> T.keep(): T { all.add(this); return this }
+        override fun close() { all.forEach { it.release() } }
+    }
+
+    private inline fun <R> scoped(block: MatScope.() -> R): R {
+        val s = MatScope()
+        try { return s.block() } finally { s.close() }
+    }
+
+    private fun Mat.toBitmap(): Bitmap {
+        val out = Bitmap.createBitmap(width(), height(), Bitmap.Config.ARGB_8888)
+        Utils.matToBitmap(this, out)
+        return out
     }
 }

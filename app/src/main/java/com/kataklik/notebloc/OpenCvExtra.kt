@@ -46,30 +46,6 @@ object OpenCvExtra {
         dst.toBitmap()
     }
 
-    fun removeShadows(bitmap: Bitmap): Bitmap = scoped {
-        val src = mat(); Utils.bitmapToMat(bitmap, src)
-        val rgb = mat(); Imgproc.cvtColor(src, rgb, Imgproc.COLOR_RGBA2RGB)
-
-        val planes = ArrayList<Mat>()
-        Core.split(rgb, planes)
-        planes.forEach { it.keep() }
-        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(15.0, 15.0)).keep()
-
-        val result = ArrayList<Mat>()
-        for (plane in planes) {
-            val dilated = mat(); val bg = mat(); val diff = mat()
-            Imgproc.dilate(plane, dilated, kernel)
-            Imgproc.medianBlur(dilated, bg, 21)
-            Core.absdiff(plane, bg, diff)
-            Core.bitwise_not(diff, diff)
-            Core.normalize(diff, diff, 0.0, 255.0, Core.NORM_MINMAX)
-            result.add(diff)
-        }
-        val merged = mat(); Core.merge(result, merged)
-        val dst = mat(); Imgproc.cvtColor(merged, dst, Imgproc.COLOR_RGB2RGBA)
-        dst.toBitmap()
-    }
-
     /** brightness: -100..100, contrast: 0.5..2.0. Dikerjakan di RGB agar alpha tidak ikut berubah. */
     fun adjustEnhance(
         bitmap: Bitmap,
