@@ -31,7 +31,6 @@ jobs:
               echo "Extracting $z..."
               mkdir -p temp_extract
               unzip -qo "$z" -d temp_extract
-              # Unwrap single top-level folder if present
               ITEMS=(temp_extract/*)
               if [ ${#ITEMS[@]} -eq 1 ] && [ -d "${ITEMS[0]}" ]; then
                 cp -rf "${ITEMS[0]}"/. .
@@ -70,7 +69,7 @@ if vc_match:
     content = content[:vc_match.start(2)] + str(new_vc) + content[vc_match.end(2):]
     print(f"Updated versionCode to {new_vc}")
 
-vn_match = re.search(r"(versionName\s*=?\s*")([^"]+)(")", content)
+vn_match = re.search(r"(versionName\s*=?\s*\")([^\"]+)(\")", content)
 if vn_match:
     parts = vn_match.group(2).split(".")
     if parts[-1].isdigit():
@@ -107,9 +106,8 @@ with open(path, "w") as f:
           if [ -n "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
           else
-            # Deterministic debug keystore for consistent updates across builds
             rm -f ~/.android/debug.keystore
-            keytool -genkeypair -v               -keystore ~/.android/debug.keystore               -storepass android               -alias androiddebugkey               -keypass android               -keyalg RSA               -keysize 2048               -validity 10000               -startdate "2024/01/01 00:00:00"               -dname "CN=Android Debug,O=Android,C=US"
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -startdate "2024/01/01 00:00:00" -dname "CN=Android Debug,O=Android,C=US"
           fi
           if [ -f "app/debug.keystore" ]; then
             cp ~/.android/debug.keystore app/debug.keystore
