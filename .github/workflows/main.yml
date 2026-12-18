@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Release APK
 
 on:
   push:
@@ -86,28 +86,17 @@ jobs:
           git add -A
           git diff --cached --quiet || git commit -m "Bump version ${{ steps.ver.outputs.name }} (${{ steps.ver.outputs.code }}) [skip ci]"
 
-      # 4. Keystore tetap: secret Base64 kalau ada, kalau tidak pakai keystore/debug.keystore di repo
-      #    (dibuat sekali lalu di-commit, jadi tanda tangan selalu sama)
-      - name: Prepare fixed signing key
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      # 4. Kunci tanda tangan HARUS selalu sama. Tidak ada pembuatan keystore baru & tidak ada secret
+      #    pengganti: hanya keystore/debug.keystore di repo, dan sidik jarinya dikunci di SIGNING_SHA256.txt.
+      - name: Verify fixed signing key
         run: |
-          mkdir -p ~/.android keystore
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
-            echo "Pakai keystore dari secret."
-          else
-            if [ ! -f keystore/debug.keystore ]; then
-              keytool -genkeypair -v -keystore keystore/debug.keystore \
-                -storepass android -keypass android -alias androiddebugkey \
-                -keyalg RSA -keysize 2048 -validity 36500 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              git add keystore/debug.keystore
-              git commit -m "Add fixed debug keystore [skip ci]"
-            fi
-            cp keystore/debug.keystore ~/.android/debug.keystore
-            echo "Pakai keystore tetap dari repo."
-          fi
+          test -f keystore/debug.keystore || { echo "::error::keystore/debug.keystore hilang. Build dihentikan agar tanda tangan tidak berubah."; exit 1; }
+          test -f keystore/SIGNING_SHA256.txt || { echo "::error::keystore/SIGNING_SHA256.txt hilang."; exit 1; }
+          actual=$(keytool -list -keystore keystore/debug.keystore -storepass android 2>/dev/null \
+            | grep "SHA-256" | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f')
+          expected=$(tr -d ' \n\r' < keystore/SIGNING_SHA256.txt)
+          echo "keystore SHA-256: $actual"
+          [ "$actual" = "$expected" ] || { echo "::error::Keystore BERBEDA dari yang dikunci. Update Android akan ditolak. Dihentikan."; exit 1; }
 
       - name: Push changes
         run: |
@@ -123,25 +112,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # 5. Build + upload artifact
-      - name: Build debug APK
+      # 5. Build RELEASE saja + verifikasi tanda tangan APK
+      - name: Build release APK
         run: |
-          if [ -f gradlew ]; then chmod +x gradlew; ./gradlew assembleDebug --no-daemon
-          else gradle assembleDebug --no-daemon; fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: APK-debug-v${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}
-          path: "**/build/outputs/apk/debug/*.apk"
-
-      - name: Build release APK (opsional)
-        continue-on-error: true
-        run: |
-          if [ -f gradlew ]; then ./gradlew assembleRelease --no-daemon
+          if [ -f gradlew ]; then chmod +x gradlew; ./gradlew assembleRelease --no-daemon
           else gradle assembleRelease --no-daemon; fi
 
+      - name: Verify APK signature matches fixed key
+        run: |
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          "$apksigner" verify --print-certs "$apk" | tee sig.txt
+          got=$(grep -m1 "certificate SHA-256 digest" sig.txt | sed 's/.*: //' | tr -d ' ')
+          expected=$(tr -d ' \n\r' < keystore/SIGNING_SHA256.txt)
+          [ "$got" = "$expected" ] || { echo "::error::APK ditandatangani kunci lain ($got)."; exit 1; }
+
       - uses: actions/upload-artifact@v4
-        continue-on-error: true
         with:
           name: APK-release-v${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}
-          path: "**/build/outputs/apk/release/*.apk"
+          path: app/build/outputs/apk/release/*.apk
