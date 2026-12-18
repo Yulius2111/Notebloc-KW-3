@@ -56,33 +56,33 @@ jobs:
           fi
 
           if [ -n "$GRADLE_FILE" ]; then
-            python3 -c '
-import re, sys
+            python3 - "$GRADLE_FILE" << 'EOF'
+          import re, sys
 
-path = sys.argv[1]
-with open(path, "r") as f:
-    content = f.read()
+          path = sys.argv[1]
+          with open(path, "r") as f:
+              content = f.read()
 
-vc_match = re.search(r"(versionCode\s*=?\s*)(\d+)", content)
-if vc_match:
-    new_vc = int(vc_match.group(2)) + 1
-    content = content[:vc_match.start(2)] + str(new_vc) + content[vc_match.end(2):]
-    print(f"Updated versionCode to {new_vc}")
+          vc_match = re.search(r"(versionCode\s*=?\s*)(\d+)", content)
+          if vc_match:
+              new_vc = int(vc_match.group(2)) + 1
+              content = content[:vc_match.start(2)] + str(new_vc) + content[vc_match.end(2):]
+              print(f"Updated versionCode to {new_vc}")
 
-vn_match = re.search(r"(versionName\s*=?\s*\")([^\"]+)(\")", content)
-if vn_match:
-    parts = vn_match.group(2).split(".")
-    if parts[-1].isdigit():
-        parts[-1] = str(int(parts[-1]) + 1)
-    else:
-        parts.append("1")
-    new_vn = ".".join(parts)
-    content = content[:vn_match.start(2)] + new_vn + content[vn_match.end(2):]
-    print(f"Updated versionName to {new_vn}")
+          vn_match = re.search(r'(versionName\s*=?\s*")([^"]+)(")', content)
+          if vn_match:
+              parts = vn_match.group(2).split(".")
+              if parts[-1].isdigit():
+                  parts[-1] = str(int(parts[-1]) + 1)
+              else:
+                  parts.append("1")
+              new_vn = ".".join(parts)
+              content = content[:vn_match.start(2)] + new_vn + content[vn_match.end(2):]
+              print(f"Updated versionName to {new_vn}")
 
-with open(path, "w") as f:
-    f.write(content)
-' "$GRADLE_FILE"
+          with open(path, "w") as f:
+              f.write(content)
+          EOF
 
             git add "$GRADLE_FILE"
             if ! git diff --staged --quiet; then
