@@ -40,7 +40,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         private set
 
     // Pengaturan ini dipertahankan antar halaman (nyaman untuk bulk)
-    var filter by mutableStateOf(ScanFilter.ORIGINAL)
+    var filter by mutableStateOf(ScanFilter.DOC_COLOR)
     var cleanShadow by mutableStateOf(false)
     var deskew by mutableStateOf(false)
     var sharpen by mutableStateOf(false)

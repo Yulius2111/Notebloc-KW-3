@@ -10,7 +10,8 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 enum class ScanFilter(val label: String) {
-    ORIGINAL("Asli"), MAGIC_COLOR("Magic"), GRAYSCALE("Abu-abu"), BLACK_WHITE("Hitam-Putih")
+    ORIGINAL("Asli"), DOC_COLOR("Dokumen"), RECEIPT_BW("Struk"),
+    MAGIC_COLOR("Magic"), GRAYSCALE("Abu-abu"), BLACK_WHITE("Hitam-Putih")
 }
 
 /** Mengumpulkan Mat sementara lalu melepas memori native-nya (penting untuk proses bulk). */
@@ -104,6 +105,8 @@ object OpenCvProcessor {
 
     fun applyFilter(bitmap: Bitmap, filter: ScanFilter): Bitmap {
         if (filter == ScanFilter.ORIGINAL) return bitmap
+        if (filter == ScanFilter.DOC_COLOR) return DocumentEnhancer.enhanceColor(bitmap)
+        if (filter == ScanFilter.RECEIPT_BW) return DocumentEnhancer.enhanceBw(bitmap)
         return scoped {
             val src = mat(); Utils.bitmapToMat(bitmap, src)
             val dst = mat()
@@ -134,7 +137,7 @@ object OpenCvProcessor {
                     Imgproc.cvtColor(lab, rgb, Imgproc.COLOR_Lab2RGB)
                     Imgproc.cvtColor(rgb, dst, Imgproc.COLOR_RGB2RGBA)
                 }
-                ScanFilter.ORIGINAL -> src.copyTo(dst)
+                ScanFilter.ORIGINAL, ScanFilter.DOC_COLOR, ScanFilter.RECEIPT_BW -> src.copyTo(dst)
             }
             dst.toBitmap()
         }
