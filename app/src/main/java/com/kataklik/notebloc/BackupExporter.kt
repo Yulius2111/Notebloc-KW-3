@@ -11,8 +11,12 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+/** Ekspor sebagian: folder (beserta isinya) dan dokumen yang dipilih. null = ekspor semua. */
+data class ExportSelection(val folderIds: Set<Long>, val docIds: Set<Long>)
 
 data class ExportResult(val folders: Int, val docs: Int, val pages: Int) {
     fun report(name: String) = "Ekspor selesai:\n• $folders folder, $docs dokumen, $pages halaman\n• Berkas: $name"
@@ -21,7 +25,7 @@ data class ExportResult(val folders: Int, val docs: Int, val pages: Int) {
 /**
  * Ekspor = satu berkas ZIP (default backup_YYYY-MM-DD.zip). Tata letak:
  *
- *   backup.json                      info umum + daftar folder (nama asli, warna, tanggal)
+ *   backup.json                      info umum + daftar folder + checksum SHA-256 semua berkas (ditulis PALING AKHIR)
  *   folder_Amir/
  *     folder_Binatang/
  *       dokumen_Kucing/
@@ -39,10 +43,19 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
     private val bad = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
     private fun clean(s: String): String = bad.replace(s, "_").trim().trimEnd('.').ifEmpty { "_" }.take(80)
 
-    suspend fun run(uri: Uri, progress: (String) -> Unit): ExportResult = withContext(Dispatchers.IO) {
+    suspend fun run(uri: Uri, only: ExportSelection?, progress: (String) -> Unit): ExportResult = withContext(Dispatchers.IO) {
         val dao = AppDb.get(ctx).dao()
-        val folders = dao.allFolders()
-        val docs = dao.allDocs()
+        val allF = dao.allFolders()
+        val allD = dao.allDocs()
+        val folders: List<FolderEntity>
+        val docs: List<DocumentEntity>
+        if (only == null) { folders = allF; docs = allD } else {
+            // folder terpilih + seluruh isinya; folder induk yang tidak dipilih tidak ikut (jadi di akar ZIP)
+            val sub = HashSet<Long>()
+            only.folderIds.forEach { sub.add(it); sub.addAll(descendantIds(allF, it)) }
+            folders = allF.filter { it.id in sub }
+            docs = allD.filter { it.id in only.docIds || it.folderId in sub }
+        }
 
         // ---- jalur folder, nama unik per induk ----
         val used = HashMap<String, HashSet<String>>()
@@ -64,6 +77,7 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
         }
         folders.sortedBy { it.id }.forEach { pathOf(it.id) }
 
+        val sums = LinkedHashMap<String, String>()   // path di ZIP -> SHA-256 (untuk cek integritas saat impor)
         val rootJson = JSONObject()
         val folderArr = JSONArray()
         var nPages = 0; var nDocs = 0
@@ -93,11 +107,12 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
                         var b = base; var n = 2
                         while (!names.add(b.lowercase())) b = "${base}_${n++}"
                         base = b
+                        val ext = ImageCodec.sniffExt(f)      // halaman bisa JPG / PNG / WebP
 
-                        put(z, "$dp/$base.jpg", f)
+                        put(z, "$dp/$base.$ext", f, sums)
                         val tf = File(repo.docDir(d.id), "t%03d.jpg".format(k + 1))
                         val thumb = if (tf.exists()) tf.readBytes() else makeThumb(f)
-                        if (thumb != null) put(z, "$dp/thumbnail/$base.jpg", thumb)
+                        if (thumb != null) put(z, "$dp/thumbnail/$base.jpg", thumb, sums)
 
                         val note = e?.note.orEmpty(); val ocr = e?.ocr.orEmpty(); val title = e?.title.orEmpty()
                         if (note.isNotBlank() || ocr.isNotBlank() || title.isNotBlank()) {
@@ -106,11 +121,11 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
                                 if (note.isNotBlank()) append(note).append("\n\n")
                                 if (ocr.isNotBlank()) append("--- OCR ---\n").append(ocr).append('\n')
                             }
-                            put(z, "$dp/thumbnail/$base.txt", txt.toByteArray())
+                            put(z, "$dp/thumbnail/$base.txt", txt.toByteArray(), sums)
                         }
                         pageArr.put(
                             JSONObject()
-                                .put("file", "$base.jpg").put("thumb", if (thumb != null) "$base.jpg" else JSONObject.NULL)
+                                .put("file", "$base.$ext").put("thumb", if (thumb != null) "$base.jpg" else JSONObject.NULL)
                                 .put("index", k + 1).put("title", title).put("note", note).put("ocr", ocr)
                                 .put("markup", e?.markup ?: JSONObject.NULL).put("processInfo", e?.processInfo ?: JSONObject.NULL)
                                 .put("originalName", e?.originalName.orEmpty())
@@ -122,27 +137,43 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
                     }
                     val meta = JSONObject().put("format", 1).put("title", d.title)
                         .put("createdAt", d.createdAt).put("modifiedAt", d.modifiedAt).put("pages", pageArr)
-                    put(z, "$dp/thumbnail/meta.json", meta.toString(2).toByteArray())
+                    put(z, "$dp/thumbnail/meta.json", meta.toString(2).toByteArray(), sums)
                     nDocs++
                 }
 
                 rootJson.put("format", 1).put("app", "Notebloc KW").put("exportedAt", System.currentTimeMillis())
                     .put("folders", folderArr)
                     .put("counts", JSONObject().put("folders", folders.size).put("docs", nDocs).put("pages", nPages))
-                put(z, "backup.json", rootJson.toString(2).toByteArray())
+                    .put("checksumAlgo", "SHA-256")
+                    .put("checksums", JSONObject().also { o -> sums.forEach { (k, v) -> o.put(k, v) } })
+                // backup.json ditulis terakhir: kalau tidak ada di ZIP, berarti ekspor tidak selesai
+                z.putNextEntry(ZipEntry("backup.json")); z.write(rootJson.toString(2).toByteArray()); z.closeEntry()
             }
         }
         ExportResult(folders.size, nDocs, nPages)
     }
 
-    private fun put(z: ZipOutputStream, name: String, f: File) {
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+
+    private fun put(z: ZipOutputStream, name: String, f: File, sums: MutableMap<String, String>) {
+        val md = MessageDigest.getInstance("SHA-256")
         z.putNextEntry(ZipEntry(name))
-        f.inputStream().use { it.copyTo(z) }
+        f.inputStream().use { i ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val r = i.read(buf)
+                if (r < 0) break
+                md.update(buf, 0, r)
+                z.write(buf, 0, r)
+            }
+        }
         z.closeEntry()
+        sums[name] = hex(md.digest())
     }
 
-    private fun put(z: ZipOutputStream, name: String, b: ByteArray) {
+    private fun put(z: ZipOutputStream, name: String, b: ByteArray, sums: MutableMap<String, String>) {
         z.putNextEntry(ZipEntry(name)); z.write(b); z.closeEntry()
+        sums[name] = hex(MessageDigest.getInstance("SHA-256").digest(b))
     }
 
     /** Thumbnail persegi (potong tengah, maks 480px) untuk halaman yang belum punya thumbnail. */

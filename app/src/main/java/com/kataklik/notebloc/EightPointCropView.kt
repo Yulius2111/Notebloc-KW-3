@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -131,9 +132,9 @@ fun EightPointCropView(
                             startCorners = corners
                             total = Offset.Zero
                             snapLine = null; snapPt = null
-                            var hit = cPts.indexOfFirst { hypot(it.x - touch.x, it.y - touch.y) < 60f }
+                            var hit = cPts.indexOfFirst { hypot(it.x - touch.x, it.y - touch.y) < 30f * density }
                             if (hit == -1) {
-                                var best = 56f
+                                var best = 26f * density
                                 for (e in 0 until 4) {
                                     val dd = distToSegment(touch, cPts[e], cPts[(e + 1) % 4])
                                     if (dd < best) { best = dd; hit = 4 + e }
@@ -268,18 +269,31 @@ fun EightPointCropView(
                 lineTo(cPts[3].x, cPts[3].y)
                 close()
             }
-            drawPath(path, color = Color(0xFF00E5FF), style = Stroke(width = 5f))
 
-            cPts.forEach { pt ->
-                drawCircle(Color(0xFF00E5FF), radius = 22f, center = pt)
-                drawCircle(Color.White, radius = 14f, center = pt)
+            // Di luar kotak digelapkan, di dalam kotak tetap warna asli.
+            val dim = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(offsetX, offsetY, offsetX + bitmap.width * scale, offsetY + bitmap.height * scale))
+                moveTo(cPts[0].x, cPts[0].y)
+                lineTo(cPts[1].x, cPts[1].y)
+                lineTo(cPts[2].x, cPts[2].y)
+                lineTo(cPts[3].x, cPts[3].y)
+                close()
             }
+            drawPath(dim, Color(0x99000000))
+            drawPath(path, Color(0xFFFF6D00), style = Stroke(width = 2.5.dp.toPx()))
 
-            ePts.forEachIndexed { i, pt ->
-                val on = activeHandle == 4 + i
-                drawCircle(if (on) Color(0xFF00E676) else Color(0xFFFFAB00), radius = 18f, center = pt)
-                drawCircle(Color.White, radius = 10f, center = pt)
+            // Pegangan berbentuk cincin: tengahnya hampir bening sehingga gambar di bawahnya tetap terlihat.
+            fun ring(pt: Offset, r: Float, c: Color) {
+                drawCircle(Color(0x40FFFFFF), radius = r, center = pt)
+                drawCircle(c, radius = r, center = pt, style = Stroke(width = 2.5.dp.toPx()))
             }
+            val rc = 20.dp.toPx()
+            val re = 16.dp.toPx()
+            val cyan = Color(0xFF4DE8F0)
+            val green = Color(0xFF00E676)
+            cPts.forEachIndexed { i, pt -> ring(pt, rc, if (activeHandle == i) green else cyan) }
+            ePts.forEachIndexed { i, pt -> ring(pt, re, if (activeHandle == 4 + i) green else cyan) }
 
             // ---------- kaca pembesar ----------
             val f = loupeFocus

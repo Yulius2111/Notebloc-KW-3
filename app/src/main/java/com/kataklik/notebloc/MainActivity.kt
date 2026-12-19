@@ -42,9 +42,19 @@ class MainActivity : ComponentActivity() {
     private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) vm.exportBackup(uri, exportName)
     }
+    // Izin notifikasi (Android 13+), diminta SEKALI sebelum ekspor pertama; dipakai untuk memberi tahu ekspor yang terhenti
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        exportLauncher.launch(exportName)
+    }
     private fun startExport() {
         exportName = "backup_" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) + ".zip"
-        exportLauncher.launch(exportName)
+        val sp = getSharedPreferences("settings", MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !sp.getBoolean("asked_notif", false) &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            sp.edit().putBoolean("asked_notif", true).apply()
+            notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else exportLauncher.launch(exportName)
     }
 
     private val savePdfLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -64,7 +74,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = lightColorScheme(primary = Teal)) {
                 App(
                     vm, onScan = ::takePhoto, onGallery = ::pickImages,
-                    onShare = ::sharePdf, onSavePdf = ::savePdf,
+                    onShare = ::sharePdf, onShareMany = ::sharePdfs, onSavePdf = ::savePdf,
                     onImport = { importLauncher.launch(arrayOf("*/*")) },
                     onExport = ::startExport
                 )
@@ -96,6 +106,24 @@ class MainActivity : ComponentActivity() {
     private fun savePdf(d: DocumentEntity) {
         vm.pdfTarget = d
         savePdfLauncher.launch(d.title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf")
+    }
+
+    private fun sharePdfs(docs: List<DocumentEntity>) {
+        if (docs.isEmpty()) { Toast.makeText(this, "Tidak ada dokumen untuk dibagikan", Toast.LENGTH_SHORT).show(); return }
+        if (docs.size == 1) { sharePdf(docs[0]); return }
+        lifecycleScope.launch {
+            val uris = ArrayList<Uri>()
+            docs.forEach { d ->
+                val f = vm.repo.pdfForShare(d, uniqueName = true)
+                uris.add(FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f))
+            }
+            val i = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "application/pdf"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(i, "Bagikan ${docs.size} PDF"))
+        }
     }
 
     private fun sharePdf(d: DocumentEntity) {

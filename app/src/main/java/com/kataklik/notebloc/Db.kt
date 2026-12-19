@@ -13,7 +13,9 @@ data class FolderEntity(
     val parentId: Long?,
     val color: Int,
     val createdAt: Long,
-    val srcId: Long? = null
+    val srcId: Long? = null,
+    /** Waktu masuk Tempat sampah (ms); null = aktif. Dihapus permanen setelah 30 hari. */
+    val deletedAt: Long? = null
 )
 
 @Entity(tableName = "documents")
@@ -25,7 +27,8 @@ data class DocumentEntity(
     val sizeBytes: Long,
     val createdAt: Long,
     val srcId: Long? = null,
-    @ColumnInfo(defaultValue = "0") val modifiedAt: Long = 0
+    @ColumnInfo(defaultValue = "0") val modifiedAt: Long = 0,
+    val deletedAt: Long? = null
 )
 
 /** Metadata per halaman (judul, catatan, OCR, coretan, parameter crop). Gambar ada di docs/<id>/pNNN.jpg. */
@@ -50,13 +53,22 @@ data class PageEntity(
 
 @Dao
 interface AppDao {
-    @Query("SELECT * FROM folders") fun folders(): Flow<List<FolderEntity>>
-    @Query("SELECT * FROM documents") fun documents(): Flow<List<DocumentEntity>>
-    @Query("SELECT * FROM folders") suspend fun allFolders(): List<FolderEntity>
-    @Query("SELECT * FROM documents") suspend fun allDocs(): List<DocumentEntity>
+    // Hanya item AKTIF (tidak di Tempat sampah)
+    @Query("SELECT * FROM folders WHERE deletedAt IS NULL") fun folders(): Flow<List<FolderEntity>>
+    @Query("SELECT * FROM documents WHERE deletedAt IS NULL") fun documents(): Flow<List<DocumentEntity>>
+    @Query("SELECT * FROM folders WHERE deletedAt IS NULL") suspend fun allFolders(): List<FolderEntity>
+    @Query("SELECT * FROM documents WHERE deletedAt IS NULL") suspend fun allDocs(): List<DocumentEntity>
 
-    @Query("SELECT * FROM folders WHERE srcId IS NOT NULL") suspend fun importedFolders(): List<FolderEntity>
-    @Query("SELECT * FROM documents WHERE srcId IS NOT NULL") suspend fun importedDocs(): List<DocumentEntity>
+    // Tempat sampah + semuanya
+    @Query("SELECT * FROM folders WHERE deletedAt IS NOT NULL") fun trashedFolders(): Flow<List<FolderEntity>>
+    @Query("SELECT * FROM documents WHERE deletedAt IS NOT NULL") fun trashedDocs(): Flow<List<DocumentEntity>>
+    @Query("SELECT * FROM folders") suspend fun everyFolder(): List<FolderEntity>
+    @Query("SELECT * FROM documents") suspend fun everyDoc(): List<DocumentEntity>
+    @Query("UPDATE folders SET deletedAt = :t WHERE id IN (:ids)") suspend fun markFolders(ids: List<Long>, t: Long?)
+    @Query("UPDATE documents SET deletedAt = :t WHERE id IN (:ids)") suspend fun markDocs(ids: List<Long>, t: Long?)
+
+    @Query("SELECT * FROM folders WHERE srcId IS NOT NULL AND deletedAt IS NULL") suspend fun importedFolders(): List<FolderEntity>
+    @Query("SELECT * FROM documents WHERE srcId IS NOT NULL AND deletedAt IS NULL") suspend fun importedDocs(): List<DocumentEntity>
     @Query("SELECT * FROM pages WHERE docId = :id ORDER BY idx") suspend fun pagesOf(id: Long): List<PageEntity>
     @Insert suspend fun insertPages(p: List<PageEntity>)
     @Query("DELETE FROM pages WHERE docId IN (:ids)") suspend fun deletePages(ids: List<Long>)
@@ -86,7 +98,14 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 2, exportSchema = false)
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE folders ADD COLUMN deletedAt INTEGER")
+        db.execSQL("ALTER TABLE documents ADD COLUMN deletedAt INTEGER")
+    }
+}
+
+@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 3, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -94,7 +113,7 @@ abstract class AppDb : RoomDatabase() {
         @Volatile private var inst: AppDb? = null
         fun get(c: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(c.applicationContext, AppDb::class.java, "notebloc.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build().also { inst = it }
         }
     }

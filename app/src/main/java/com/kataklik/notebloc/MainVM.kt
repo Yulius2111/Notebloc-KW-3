@@ -23,7 +23,7 @@ data class UiState(
     val allDocs: List<DocumentEntity> = emptyList()
 )
 
-class MainVM(app: Application) : AndroidViewModel(app) {
+class MainVM(private val app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)
     val scan = ScanSession(app, viewModelScope)
     var pendingCamera: File? = null
@@ -36,6 +36,29 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     val busy = MutableStateFlow(false)
     val busyText = MutableStateFlow("")
     val importReport = MutableStateFlow<String?>(null)
+    val showTrash = MutableStateFlow(false)
+
+    // ---------- mode pilih (tahan item): kunci "f<id>" folder, "d<id>" dokumen ----------
+    val selected = MutableStateFlow<Set<String>>(emptySet())
+    /** Ekspor sebagian yang menunggu pemilihan berkas tujuan; null = ekspor semua. */
+    var pendingExport: ExportSelection? = null
+    /** Pesan jika ekspor terakhir terhenti (aplikasi tertutup paksa / mati); ditutup dengan tombol ✕. */
+    val exportAlert = MutableStateFlow<String?>(null)
+
+    val trashFolders: StateFlow<List<FolderEntity>> =
+        repo.trashedFolders.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val trashDocs: StateFlow<List<DocumentEntity>> =
+        repo.trashedDocs.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    init {
+        // Hapus permanen isi Tempat sampah yang sudah lewat 30 hari
+        viewModelScope.launch { runCatching { repo.purgeExpired() } }
+        // Ekspor sebelumnya terhenti di tengah jalan? Beri tahu.
+        ExportGuard.takeInterrupted(app)?.let { msg ->
+            exportAlert.value = msg
+            ExportGuard.notify(app, msg)
+        }
+    }
 
     val state: StateFlow<UiState> =
         combine(repo.folders, repo.docs, currentId, query, sort) { fs, ds, cur, q, so -> build(fs, ds, cur, q, so) }
@@ -63,8 +86,77 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         return UiState(cur, path, fl.map { stat(it) }, dl, ds.size, fs, ds)
     }
 
-    fun open(id: Long?) { currentId.value = id; query.value = "" }
-    fun up() { currentId.value = state.value.path.dropLast(1).lastOrNull()?.id }
+    fun open(id: Long?) { currentId.value = id; query.value = ""; selected.value = emptySet() }
+
+    fun toggleSel(key: String) { selected.value = selected.value.let { if (key in it) it - key else it + key } }
+    fun clearSel() { selected.value = emptySet() }
+    fun selectAllVisible() {
+        val st = state.value
+        selected.value = st.folders.map { "f${it.f.id}" }.toSet() + st.docs.map { "d${it.id}" }.toSet()
+    }
+
+    private fun selIds(): Pair<List<Long>, List<Long>> {
+        val s = selected.value
+        return s.filter { it.startsWith("f") }.map { it.drop(1).toLong() } to
+            s.filter { it.startsWith("d") }.map { it.drop(1).toLong() }
+    }
+
+    /** Folder terpilih yang bukan bagian dari folder terpilih lain, plus himpunan seluruh subtree-nya. */
+    private fun topFolders(fids: List<Long>, all: List<FolderEntity>): Pair<List<Long>, Set<Long>> {
+        val inner = fids.flatMap { descendantIds(all, it) }.toSet()
+        val sub = fids.flatMap { listOf(it) + descendantIds(all, it) }.toSet()
+        return fids.filter { it !in inner } to sub
+    }
+
+    /** Semua dokumen yang tercakup pilihan (dokumen langsung + isi folder terpilih). */
+    fun selectedDocs(): List<DocumentEntity> {
+        val st = state.value
+        val (fids, dids) = selIds()
+        val (_, sub) = topFolders(fids, st.allFolders)
+        return st.allDocs.filter { it.id in dids || it.folderId in sub }
+    }
+
+    fun selectedExport(): ExportSelection {
+        val (fids, dids) = selIds()
+        return ExportSelection(fids.toSet(), dids.toSet())
+    }
+
+    /** Pilihan hanya satu item? (untuk menu Ganti nama) */
+    fun singleSelected(): Any? {
+        val st = state.value
+        val s = selected.value
+        if (s.size != 1) return null
+        val k = s.first()
+        val id = k.drop(1).toLongOrNull() ?: return null
+        return if (k.startsWith("f")) st.allFolders.find { it.id == id } else st.allDocs.find { it.id == id }
+    }
+
+    fun deleteSelected() {
+        val st = state.value
+        val (fids, dids) = selIds()
+        val (top, sub) = topFolders(fids, st.allFolders)
+        val docs = st.allDocs.filter { it.id in dids && it.folderId !in sub }
+        if (currentId.value in sub) currentId.value = null
+        clearSel()
+        viewModelScope.launch {
+            top.forEach { repo.deleteFolder(it) }
+            docs.forEach { repo.deleteDoc(it) }
+        }
+    }
+
+    fun moveSelected(target: Long?) {
+        val st = state.value
+        val (fids, dids) = selIds()
+        val (top, sub) = topFolders(fids, st.allFolders)
+        val folders = st.allFolders.filter { it.id in top }
+        val docs = st.allDocs.filter { it.id in dids && it.folderId !in sub }
+        clearSel()
+        viewModelScope.launch {
+            folders.forEach { repo.updateFolder(it.copy(parentId = target)) }
+            docs.forEach { repo.updateDoc(it.copy(folderId = target)) }
+        }
+    }
+    fun up() { currentId.value = state.value.path.dropLast(1).lastOrNull()?.id; selected.value = emptySet() }
 
     fun createFolder(name: String, color: Int) = viewModelScope.launch { repo.createFolder(name, currentId.value, color) }
     fun renameFolder(f: FolderEntity, name: String) = viewModelScope.launch { repo.updateFolder(f.copy(name = name)) }
@@ -80,6 +172,12 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteDoc(d: DocumentEntity) = viewModelScope.launch { repo.deleteDoc(d) }
+
+    fun restoreDoc(d: DocumentEntity) = viewModelScope.launch { repo.restoreDoc(d) }
+    fun restoreFolder(f: FolderEntity) = viewModelScope.launch { repo.restoreFolder(f) }
+    fun purgeDoc(d: DocumentEntity) = viewModelScope.launch { repo.purgeDoc(d) }
+    fun purgeFolder(f: FolderEntity) = viewModelScope.launch { repo.purgeFolder(f) }
+    fun emptyTrash() = viewModelScope.launch { repo.emptyTrash() }
 
     /** Simpan semua halaman hasil scan bulk sebagai satu dokumen di folder yang sedang dibuka. */
     fun finishScan() {
@@ -116,11 +214,21 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             busy.value = true
             busyText.value = "Memulai ekspor…"
+            ExportGuard.begin(app, name)
+            val only = pendingExport
+            pendingExport = null
             try {
-                val r = repo.exportBackup(uri) { busyText.value = it }
+                val r = repo.exportBackup(uri, only) { busyText.value = it; ExportGuard.stage(app, it) }
+                ExportGuard.finish(app)
                 importReport.value = r.report(name)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // dibatalkan (mis. layar ditutup): penanda dibiarkan agar dilaporkan saat aplikasi dibuka lagi
+                throw e
             } catch (e: Throwable) {
-                importReport.value = "Ekspor gagal: ${e.message ?: e.javaClass.simpleName}"
+                ExportGuard.finish(app)
+                // jangan tinggalkan ZIP setengah jadi
+                runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+                importReport.value = "Ekspor gagal: ${e.message ?: e.javaClass.simpleName}\n\nBerkas ZIP yang belum lengkap sudah dibatalkan."
             } finally {
                 busy.value = false
                 busyText.value = ""

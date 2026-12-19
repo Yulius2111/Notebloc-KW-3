@@ -15,3 +15,27 @@ Bulk: pilih banyak foto dari galeri (atau tambah foto kamera berulang) -> crop &
 
 Folder bersarang, cari, urut, grid/list, viewer, bagikan / simpan PDF (A4).
 Build: push ke main, workflow `build.yml` menghasilkan APK.
+
+## Versi 0.8 (zip v8)
+
+- **Mesin SmartCropper dibuang.** Deteksi sudut = OpenCV kita, tampilan crop = 8 titik kita.
+  Pegangan berbentuk cincin (tengah transparan), area di luar kotak digelapkan, di dalam tetap warna asli.
+- **Tempat sampah**: hapus dokumen/folder -> masuk Tempat sampah (menu samping), bisa Pulihkan / Hapus permanen /
+  Kosongkan; otomatis dihapus permanen setelah 30 hari.
+- **Cek integritas backup**: `backup.json` menyimpan checksum SHA-256 semua berkas; saat impor ZIP diverifikasi,
+  ZIP rusak/terpotong ditolak sebelum ada data yang diubah. `backup.json` ditulis paling akhir (penanda ekspor selesai).
+- **Ekspor terhenti** (force close dll.): saat aplikasi dibuka lagi muncul popup (tombol ✕) + notifikasi bila diizinkan.
+  Kalau ekspor gagal tertangkap, ZIP setengah jadi otomatis dibatalkan.
+- **Format hasil** (chip paling ujung setelah crop): JPG (bawaan) / PNG / WebP + kualitas, info ukuran langsung,
+  pembanding Asli vs Hasil ala Squoosh (cubit = zoom, geser, tarik garis tengah, ketuk 2x = 1x/3x).
+- Impor ZIP hasil ekspor kita sendiri tetap didukung (menu samping -> Impor backup).
+
+### Penomoran versi
+Mulai ZIP v10: nomor ZIP = versi APK (versionCode dan versionName sama, mis. 10). Workflow TIDAK menaikkan versi
+lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan angka itu di app/build.gradle.kts.
+
+## Versi 0.9 (zip v9)
+
+- **Mode pilih ganda**: tahan folder/dokumen -> muncul checkbox, "N dipilih", PILIH SEMUA / BATAL PILIH SEMUA.
+  Bilah bawah: Hapus (ke Tempat sampah), Pindahkan, Bagikan (PDF; banyak dokumen = beberapa PDF), Lainnya:
+  Ganti nama (hanya bila satu item dipilih) dan Ekspor (ZIP hanya item terpilih, folder ikut isinya).

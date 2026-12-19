@@ -46,6 +46,10 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
     var brightness by mutableFloatStateOf(0f)
     var contrast by mutableFloatStateOf(1f)
 
+    /** Format hasil halaman (bawaan JPG). Ikut konsisten selama satu sesi, lalu kembali default. */
+    var outFormat by mutableStateOf(OutFormat.JPG)
+    var outQuality by mutableIntStateOf(OutFormat.JPG.defaultQuality)
+
     /** true selama preview sedang dihitung ulang (untuk indikator live preview). */
     var previewBusy by mutableStateOf(false)
         private set
@@ -64,6 +68,8 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         sharpen = false
         brightness = 0f
         contrast = 1f
+        outFormat = OutFormat.JPG
+        outQuality = OutFormat.JPG.defaultQuality
     }
 
     // ---------- masuk / keluar ----------
@@ -97,7 +103,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
 
     fun resultFiles(): List<File> = results.filterNotNull()
 
-    private fun detect(b: Bitmap): List<PointF> = SmartCropperBridge.detectFor(app, b)
+    private fun detect(b: Bitmap): List<PointF> = OpenCvProcessor.detectCorners(b)
 
     // ---------- alur per halaman ----------
 
@@ -219,11 +225,25 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         dir.mkdirs()
         val straight = OpenCvExtra.autoDeskew(w)       // luruskan otomatis (resolusi penuh)
         val out = render(straight)
-        val f = File(dir, "page_${System.nanoTime()}.jpg")
-        DocumentExporter.saveJpeg(f, out, 88)
+        val f = File(dir, "page_${System.nanoTime()}.${outFormat.ext}")
+        f.writeBytes(ImageCodec.encode(out, outFormat, outQuality))
         if (out !== straight) out.recycle()
         if (straight !== w) straight.recycle()
         return f
+    }
+
+    /**
+     * Gambar hasil akhir resolusi penuh (setelah luruskan + filter), BELUM dikompres. Dipakai dialog
+     * format sebagai sisi "Asli" pada pembanding.
+     */
+    suspend fun renderFullForCompare(): Bitmap? {
+        val w = warped ?: return null
+        return withContext(Dispatchers.Default) {
+            val st = OpenCvExtra.autoDeskew(w)
+            val out = render(st)
+            if (st !== w && st !== out) st.recycle()
+            if (out === w) w.copy(Bitmap.Config.ARGB_8888, false) else out
+        }
     }
 
     fun saveCurrent(thenAuto: Boolean = false) {

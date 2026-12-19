@@ -29,8 +29,8 @@ class Repo(private val ctx: Context) {
     suspend fun pagesOf(id: Long): List<PageEntity> = dao.pagesOf(id)
     suspend fun importBackup(uri: Uri, progress: (String) -> Unit): ImportResult =
         NbBakImporter(ctx, AppDb.get(ctx), this).run(uri, progress)
-    suspend fun exportBackup(uri: Uri, progress: (String) -> Unit): ExportResult =
-        BackupExporter(ctx, this).run(uri, progress)
+    suspend fun exportBackup(uri: Uri, only: ExportSelection?, progress: (String) -> Unit): ExportResult =
+        BackupExporter(ctx, this).run(uri, only, progress)
     fun pageFiles(id: Long): List<File> =
         docDir(id).listFiles { f -> Regex("p\\d{3}\\.jpg").matches(f.name) }?.sortedBy { it.name } ?: emptyList()
 
@@ -56,25 +56,88 @@ class Repo(private val ctx: Context) {
         id
     }
 
+    // ---------- Tempat sampah (30 hari, lalu hapus permanen) ----------
+
+    val trashedFolders = dao.trashedFolders()
+    val trashedDocs = dao.trashedDocs()
+
+    /** Hapus = pindah ke Tempat sampah (berkas gambar tetap utuh sampai dihapus permanen). */
     suspend fun deleteDoc(d: DocumentEntity) = withContext(Dispatchers.IO) {
-        docDir(d.id).deleteRecursively()
-        dao.deletePages(listOf(d.id))
-        dao.deleteDocs(listOf(d.id))
+        dao.markDocs(listOf(d.id), System.currentTimeMillis())
     }
 
     suspend fun deleteFolder(id: Long) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
         val ids = listOf(id) + descendantIds(dao.allFolders(), id)
         val docs = dao.allDocs().filter { it.folderId in ids }
+        ids.chunked(400).forEach { dao.markFolders(it, now) }
+        docs.map { it.id }.chunked(400).forEach { dao.markDocs(it, now) }
+    }
+
+    suspend fun restoreDoc(d: DocumentEntity) = withContext(Dispatchers.IO) {
+        val fid = d.folderId
+        val folderOk = fid == null || dao.everyFolder().any { it.id == fid && it.deletedAt == null }
+        // folder asalnya masih di sampah / sudah tiada -> pulihkan ke akar
+        dao.updateDoc(d.copy(deletedAt = null, folderId = if (folderOk) fid else null))
+    }
+
+    suspend fun restoreFolder(f: FolderEntity) = withContext(Dispatchers.IO) {
+        val t = f.deletedAt ?: return@withContext
+        val every = dao.everyFolder()
+        val byId = every.associateBy { it.id }
+        val sub = descendantIds(every, f.id).filter { byId[it]?.deletedAt == t }
+        val pid = f.parentId
+        val parentOk = pid == null || (byId[pid] != null && byId[pid]?.deletedAt == null)
+        dao.updateFolder(f.copy(deletedAt = null, parentId = if (parentOk) pid else null))
+        val folderIds = listOf(f.id) + sub
+        val docs = dao.everyDoc().filter { it.folderId in folderIds && it.deletedAt == t }
+        sub.chunked(400).forEach { dao.markFolders(it, null) }
+        docs.map { it.id }.chunked(400).forEach { dao.markDocs(it, null) }
+    }
+
+    private suspend fun wipeDocs(docs: List<DocumentEntity>) {
         docs.forEach { docDir(it.id).deleteRecursively() }
-        dao.deletePages(docs.map { it.id })
-        dao.deleteDocs(docs.map { it.id })
-        dao.deleteFolders(ids)
+        val ids = docs.map { it.id }
+        ids.chunked(400).forEach { dao.deletePages(it); dao.deleteDocs(it) }
+    }
+
+    suspend fun purgeDoc(d: DocumentEntity) = withContext(Dispatchers.IO) { wipeDocs(listOf(d)) }
+
+    suspend fun purgeFolder(f: FolderEntity) = withContext(Dispatchers.IO) {
+        val every = dao.everyFolder()
+        val ids = listOf(f.id) + descendantIds(every, f.id)
+        wipeDocs(dao.everyDoc().filter { it.folderId in ids })
+        ids.chunked(400).forEach { dao.deleteFolders(it) }
+    }
+
+    suspend fun emptyTrash() = withContext(Dispatchers.IO) {
+        val fs = dao.everyFolder().filter { it.deletedAt != null }
+        val top = fs.filter { f -> fs.none { it.id == f.parentId } }
+        top.forEach { purgeFolder(it) }
+        wipeDocs(dao.everyDoc().filter { it.deletedAt != null })
+    }
+
+    /** Hapus permanen item yang sudah > 30 hari di Tempat sampah. Dipanggil saat aplikasi dibuka. */
+    suspend fun purgeExpired(): Int = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - TRASH_MS
+        var n = 0
+        dao.everyFolder().filter { (it.deletedAt ?: Long.MAX_VALUE) < cutoff }.forEach {
+            if (dao.everyFolder().any { x -> x.id == it.id }) { purgeFolder(it); n++ }
+        }
+        val docs = dao.everyDoc().filter { (it.deletedAt ?: Long.MAX_VALUE) < cutoff }
+        if (docs.isNotEmpty()) { wipeDocs(docs); n += docs.size }
+        n
+    }
+
+    companion object {
+        const val TRASH_DAYS = 30
+        const val TRASH_MS = TRASH_DAYS * 24L * 60 * 60 * 1000
     }
 
     /** PDF dibuat langsung dari JPEG halaman (tanpa decode), disalin ke cache/share untuk dibagikan. */
-    suspend fun pdfForShare(d: DocumentEntity): File = withContext(Dispatchers.IO) {
+    suspend fun pdfForShare(d: DocumentEntity, uniqueName: Boolean = false): File = withContext(Dispatchers.IO) {
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-        val out = File(dir, d.title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf")
+        val out = File(dir, d.title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + (if (uniqueName) "_${d.id}" else "") + ".pdf")
         out.outputStream().use { DocumentExporter.exportToPdf(pageFiles(d.id), it) }
         out
     }

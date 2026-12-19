@@ -24,12 +24,16 @@ data class ImportResult(
     val skippedTrash: Int = 0,
     val skippedMissingImage: Int = 0,
     val skippedEmptyDocs: Int = 0,
-    val skippedExisting: Int = 0
+    val skippedExisting: Int = 0,
+    /** Berkas yang lolos cek checksum; -1 = backup lama tanpa checksum; -2 = tidak berlaku. */
+    val verified: Int = -2
 ) {
     fun report(): String = buildString {
         append("Impor selesai:\n")
         append("• $folders folder, $docs dokumen, $pages halaman\n")
         append("• Catatan: $withNote, teks OCR: $withOcr, coretan: $withMarkup (tersimpan)\n")
+        if (verified >= 0) append("• Integritas: $verified berkas diverifikasi, checksum SHA-256 cocok semua\n")
+        if (verified == -1) append("• Backup lama tanpa checksum (integritas tidak bisa diverifikasi)\n")
         if (skippedExisting > 0) append("• $skippedExisting item sudah ada (dilewati)\n")
         if (skippedTrash > 0) append("• $skippedTrash item di Sampah (dilewati)\n")
         if (skippedMissingImage > 0) append("• $skippedMissingImage halaman tanpa gambar di backup (dilewati)\n")
@@ -225,17 +229,27 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
     private suspend fun importOwn(tmp: File, progress: (String) -> Unit, made: MutableList<File>): ImportResult {
         val dao = db.dao()
         val folderMeta = HashMap<String, JSONObject>()
-        File(tmp, "backup.json").takeIf { it.exists() }?.let { f ->
-            runCatching {
-                val arr = JSONObject(f.readText()).optJSONArray("folders")
-                if (arr != null) for (i in 0 until arr.length()) arr.getJSONObject(i).let { folderMeta[it.getString("path")] = it }
-            }
+
+        // ---- cek integritas SEBELUM menyentuh database ----
+        // backup.json ditulis paling akhir oleh ekspor; kalau tidak ada = ekspor terpotong / tidak selesai.
+        val bj = File(tmp, "backup.json")
+        if (!bj.exists()) error("ZIP tidak lengkap: backup.json tidak ada (ekspor kemungkinan tidak selesai). Ekspor ulang dari perangkat asal.")
+        val root = runCatching { JSONObject(bj.readText()) }
+            .getOrElse { error("ZIP rusak: backup.json tidak bisa dibaca") }
+        root.optJSONArray("folders")?.let { arr ->
+            for (i in 0 until arr.length()) arr.getJSONObject(i).let { folderMeta[it.getString("path")] = it }
         }
+        var verified = -1
+        root.optJSONObject("checksums")?.let { cs -> verified = verifyChecksums(tmp, cs, progress) }
         val rootPath = tmp.canonicalPath
         fun rel(f: File) = f.canonicalPath.removePrefix(rootPath).trimStart(File.separatorChar).replace(File.separatorChar, '/')
         val docDirs = tmp.walkTopDown()
             .filter { it.isDirectory && File(it, "thumbnail/meta.json").exists() }
             .sortedBy { rel(it) }.toList()
+
+        val expectedDocs = root.optJSONObject("counts")?.optInt("docs", -1) ?: -1
+        if (expectedDocs >= 0 && expectedDocs != docDirs.size)
+            error("ZIP rusak: backup.json mencatat $expectedDocs dokumen, tetapi hanya ${docDirs.size} ditemukan")
 
         val allFolders = dao.allFolders().toMutableList()
         val allDocs = dao.allDocs()
@@ -317,7 +331,36 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
             }
         }
         made.clear()
-        return ImportResult(nFolders, nDocs, nPages, nNote, nOcr, nMarkup, 0, missing, empty, existing)
+        return ImportResult(nFolders, nDocs, nPages, nNote, nOcr, nMarkup, 0, missing, empty, existing, verified)
+    }
+
+    /** Hitung SHA-256 tiap berkas hasil ekstraksi dan cocokkan dengan backup.json. Gagal = ZIP rusak. */
+    private fun verifyChecksums(root: File, cs: JSONObject, progress: (String) -> Unit): Int {
+        val names = ArrayList<String>()
+        val keys = cs.keys()
+        while (keys.hasNext()) names.add(keys.next())
+        val bad = ArrayList<String>()
+        val buf = ByteArray(64 * 1024)
+        names.forEachIndexed { i, n ->
+            if (i % 10 == 0) progress("Memverifikasi integritas ${i + 1}/${names.size}…")
+            val f = target(root, n)
+            if (f == null || !f.isFile) { bad.add("hilang: $n"); return@forEachIndexed }
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { inp ->
+                while (true) {
+                    val r = inp.read(buf)
+                    if (r < 0) break
+                    md.update(buf, 0, r)
+                }
+            }
+            val got = md.digest().joinToString("") { b -> "%02x".format(b) }
+            if (!got.equals(cs.optString(n), ignoreCase = true)) bad.add("berubah: $n")
+        }
+        if (bad.isNotEmpty()) error(
+            "ZIP rusak: ${bad.size} dari ${names.size} berkas tidak cocok dengan checksum " +
+                "(contoh: ${bad.take(3).joinToString("; ")}). Tidak ada data yang diimpor."
+        )
+        return names.size
     }
 
     // ---------- ekstraksi arsip ----------

@@ -14,7 +14,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -64,12 +66,15 @@ sealed interface Dlg {
     data class MoveDoc(val d: DocumentEntity) : Dlg
     data class DeleteFolder(val f: FolderEntity) : Dlg
     data class DeleteDoc(val d: DocumentEntity) : Dlg
+    data class DeleteSel(val n: Int) : Dlg
+    object MoveSel : Dlg
 }
 
 @Composable
 fun App(
     vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit,
-    onShare: (DocumentEntity) -> Unit, onSavePdf: (DocumentEntity) -> Unit,
+    onShare: (DocumentEntity) -> Unit, onShareMany: (List<DocumentEntity>) -> Unit,
+    onSavePdf: (DocumentEntity) -> Unit,
     onImport: () -> Unit, onExport: () -> Unit
 ) {
     val openId by vm.openDocId.collectAsState()
@@ -77,6 +82,8 @@ fun App(
     val busy by vm.busy.collectAsState()
     val busyText by vm.busyText.collectAsState()
     val report by vm.importReport.collectAsState()
+    val showTrash by vm.showTrash.collectAsState()
+    val exportAlert by vm.exportAlert.collectAsState()
     val doc = st.allDocs.find { it.id == openId }
     Box(Modifier.fillMaxSize()) {
         if (vm.scan.active) {
@@ -84,8 +91,10 @@ fun App(
         } else if (doc != null) {
             BackHandler { vm.openDocId.value = null }
             ViewerScreen(vm, doc, onBack = { vm.openDocId.value = null }, onShare = { onShare(doc) }, onSavePdf = { onSavePdf(doc) })
+        } else if (showTrash) {
+            TrashScreen(vm)
         } else {
-            HomeScreen(vm, onScan, onGallery, onImport, onExport)
+            HomeScreen(vm, onScan, onGallery, onImport, onExport, onShareMany)
         }
         if (busy) Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -96,9 +105,23 @@ fun App(
         report?.let { msg ->
             AlertDialog(
                 onDismissRequest = { vm.importReport.value = null },
-                title = { Text("Impor backup") },
+                title = { Text("Impor / ekspor backup") },
                 text = { Text(msg) },
                 confirmButton = { TextButton(onClick = { vm.importReport.value = null }) { Text("OK") } }
+            )
+        }
+        // Ekspor sebelumnya terhenti (aplikasi tertutup paksa / berhenti): popup dengan tombol ✕ untuk menutup
+        exportAlert?.let { msg ->
+            AlertDialog(
+                onDismissRequest = { vm.exportAlert.value = null },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ekspor tidak selesai", Modifier.weight(1f), color = Color(0xFFDB3A26))
+                        IconButton(onClick = { vm.exportAlert.value = null }) { Icon(Icons.Default.Close, "Tutup") }
+                    }
+                },
+                text = { Text(msg) },
+                confirmButton = {}
             )
         }
     }
@@ -106,7 +129,10 @@ fun App(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: () -> Unit, onExport: () -> Unit) {
+fun HomeScreen(
+    vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: () -> Unit, onExport: () -> Unit,
+    onShareMany: (List<DocumentEntity>) -> Unit
+) {
     val st by vm.state.collectAsState()
     val grid by vm.grid.collectAsState()
     val query by vm.query.collectAsState()
@@ -114,14 +140,19 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
     var menu by remember { mutableStateOf(false) }
     var dlg by remember { mutableStateOf<Dlg?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
-    var showSettings by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val sel by vm.selected.collectAsState()
+    val selecting = sel.isNotEmpty()
+    val tFolders by vm.trashFolders.collectAsState()
+    val tDocs by vm.trashDocs.collectAsState()
+    val trashN = trashTop(tFolders, tDocs).let { it.first.size + it.second.size }
 
     BackHandler(enabled = searching || st.folderId != null) {
         if (searching) { searching = false; vm.query.value = "" } else vm.up()
     }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = selecting) { vm.clearSel() }
 
     val title = if (st.folderId == null) "Dokumen Saya (${st.total})" else st.path.lastOrNull()?.name ?: "Dokumen Saya"
     val white = Color.White
@@ -138,20 +169,39 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
                 )
                 NavigationDrawerItem(
                     label = { Text("Ekspor (ZIP)") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; onExport() },
+                    onClick = { scope.launch { drawer.close() }; vm.pendingExport = null; onExport() },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
                 NavigationDrawerItem(
-                    label = { Text("Pengaturan") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; showSettings = true },
+                    label = { Text("Tempat sampah" + if (trashN > 0) " ($trashN)" else "") }, selected = false,
+                    icon = { Icon(Icons.Default.Delete, null) },
+                    onClick = { scope.launch { drawer.close() }; vm.showTrash.value = true },
                     modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Versi " + AppSettings.versionText(ctx), color = Color.Gray, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)
                 )
             }
         }
     ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (selecting) TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Teal, titleContentColor = white,
+                    navigationIconContentColor = white, actionIconContentColor = white
+                ),
+                navigationIcon = { IconButton(onClick = { vm.clearSel() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Batal pilih") } },
+                title = { Text("${sel.size} dipilih") },
+                actions = {
+                    val total = st.folders.size + st.docs.size
+                    TextButton(onClick = { if (sel.size >= total) vm.clearSel() else vm.selectAllVisible() }) {
+                        Text(if (sel.size >= total) "BATAL PILIH SEMUA" else "PILIH SEMUA", color = white)
+                    }
+                }
+            ) else TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Teal, titleContentColor = white,
                     navigationIconContentColor = white, actionIconContentColor = white
@@ -195,7 +245,21 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
             )
         },
         bottomBar = {
-            Row(
+            if (selecting) SelectionBar(
+                single = sel.size == 1,
+                onDelete = { dlg = Dlg.DeleteSel(sel.size) },
+                onMove = { dlg = Dlg.MoveSel },
+                onShare = { onShareMany(vm.selectedDocs()) },
+                onRename = {
+                    when (val x = vm.singleSelected()) {
+                        is FolderEntity -> dlg = Dlg.RenameFolder(x)
+                        is DocumentEntity -> dlg = Dlg.RenameDoc(x)
+                        else -> {}
+                    }
+                    vm.clearSel()
+                },
+                onExport = { vm.pendingExport = vm.selectedExport(); vm.clearSel(); onExport() }
+            ) else Row(
                 Modifier.fillMaxWidth().background(Teal).navigationBarsPadding().padding(12.dp),
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -227,7 +291,9 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
                         thumb = { FolderIcon(Color(fi.f.color), Modifier.size(80.dp, 64.dp)) },
                         title = fi.f.name,
                         lines = listOf("${fi.docCount} Dok, ${fmtSize(fi.size)}"),
-                        onClick = { vm.open(fi.f.id); searching = false },
+                        selecting = selecting, checked = "f${fi.f.id}" in sel,
+                        onLong = { vm.toggleSel("f${fi.f.id}") },
+                        onClick = { if (selecting) vm.toggleSel("f${fi.f.id}") else { vm.open(fi.f.id); searching = false } },
                         actions = listOf(
                             "Ganti nama" to { dlg = Dlg.RenameFolder(fi.f) },
                             "Ubah warna" to { dlg = Dlg.Recolor(fi.f) },
@@ -248,7 +314,9 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
                         },
                         title = d.title,
                         lines = listOf("Dibuat: ${dateFmt.format(d.createdAt)}", "${d.pageCount} Hal, ${fmtSize(d.sizeBytes)}"),
-                        onClick = { vm.openDocId.value = d.id },
+                        selecting = selecting, checked = "d${d.id}" in sel,
+                        onLong = { vm.toggleSel("d${d.id}") },
+                        onClick = { if (selecting) vm.toggleSel("d${d.id}") else vm.openDocId.value = d.id },
                         actions = listOf(
                             "Ganti nama" to { dlg = Dlg.RenameDoc(d) },
                             "Pindahkan" to { dlg = Dlg.MoveDoc(d) },
@@ -261,33 +329,16 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
     }
     }
 
-    if (showSettings) {
-        var sel by remember { mutableStateOf(AppSettings.cropEngine(ctx)) }
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = { Text("Mesin crop") },
-            text = {
-                Column {
-                    CropEngine.values().forEach { e ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { sel = e; AppSettings.setCropEngine(ctx, e) }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = sel == e, onClick = { sel = e; AppSettings.setCropEngine(ctx, e) })
-                            Column(Modifier.padding(start = 8.dp)) {
-                                Text(e.label)
-                                Text(e.desc, fontSize = 12.sp, color = Color.Gray)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Tutup") } }
-        )
-    }
-
     when (val d = dlg) {
         null -> {}
+        is Dlg.DeleteSel -> ConfirmDialog(
+            "Pindahkan ${d.n} item terpilih ke Tempat sampah?\nDihapus permanen setelah ${Repo.TRASH_DAYS} hari.", { dlg = null }, "Hapus"
+        ) { vm.deleteSelected(); dlg = null }
+        Dlg.MoveSel -> {
+            val (fids, _) = remember(sel) { sel.filter { it.startsWith("f") }.map { it.drop(1).toLong() } to 0 }
+            val excl = remember(sel, st.allFolders) { (fids + fids.flatMap { descendantIds(st.allFolders, it) }).toSet() }
+            MoveDialog(st.allFolders, excl, { dlg = null }) { vm.moveSelected(it); dlg = null }
+        }
         Dlg.NewFolder -> NewFolderDialog({ dlg = null }) { n, c -> vm.createFolder(n, c); dlg = null }
         is Dlg.RenameFolder -> NameDialog("Ganti nama folder", d.f.name, { dlg = null }) { vm.renameFolder(d.f, it); dlg = null }
         is Dlg.RenameDoc -> NameDialog("Ganti nama dokumen", d.d.title, { dlg = null }) { vm.renameDoc(d.d, it); dlg = null }
@@ -304,29 +355,34 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
             st.allFolders, (listOf(d.f.id) + descendantIds(st.allFolders, d.f.id)).toSet(), { dlg = null }
         ) { vm.moveFolder(d.f, it); dlg = null }
         is Dlg.MoveDoc -> MoveDialog(st.allFolders, emptySet(), { dlg = null }) { vm.moveDoc(d.d, it); dlg = null }
-        is Dlg.DeleteFolder -> ConfirmDialog("Hapus folder \"${d.f.name}\" beserta seluruh isinya?", { dlg = null }) { vm.deleteFolder(d.f); dlg = null }
-        is Dlg.DeleteDoc -> ConfirmDialog("Hapus dokumen \"${d.d.title}\"?", { dlg = null }) { vm.deleteDoc(d.d); dlg = null }
+        is Dlg.DeleteFolder -> ConfirmDialog("Pindahkan folder \"${d.f.name}\" beserta seluruh isinya ke Tempat sampah?\nDihapus permanen setelah ${Repo.TRASH_DAYS} hari.", { dlg = null }, "Hapus") { vm.deleteFolder(d.f); dlg = null }
+        is Dlg.DeleteDoc -> ConfirmDialog("Pindahkan dokumen \"${d.d.title}\" ke Tempat sampah?\nDihapus permanen setelah ${Repo.TRASH_DAYS} hari.", { dlg = null }, "Hapus") { vm.deleteDoc(d.d); dlg = null }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Cell(
     grid: Boolean, thumb: @Composable () -> Unit, title: String, lines: List<String>,
-    onClick: () -> Unit, actions: List<Pair<String, () -> Unit>>
+    onClick: () -> Unit, actions: List<Pair<String, () -> Unit>>,
+    selecting: Boolean = false, checked: Boolean = false, onLong: () -> Unit = {}
 ) {
     var open by remember { mutableStateOf(false) }
-    val menu: @Composable () -> Unit = {
+    val menu: @Composable () -> Unit = if (selecting) {
+        { Checkbox(checked = checked, onCheckedChange = { onClick() }, modifier = Modifier.padding(end = 8.dp)) }
+    } else { {
         Box {
             IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Opsi") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 actions.forEach { (l, a) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; a() }) }
             }
         }
-    }
+    } }
     if (!grid) {
         Column {
             Row(
-                Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().background(if (checked) Color(0x2200969B) else Color.Transparent)
+                    .combinedClickable(onClick = onClick, onLongClick = onLong).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.size(100.dp, 90.dp), contentAlignment = Alignment.Center) { thumb() }
@@ -341,7 +397,11 @@ fun Cell(
             HorizontalDivider()
         }
     } else {
-        Column(Modifier.padding(8.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
+        Column(
+            Modifier.padding(8.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (checked) Color(0x2200969B) else Color.Transparent)
+                .combinedClickable(onClick = onClick, onLongClick = onLong)
+        ) {
             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { thumb() }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -437,10 +497,10 @@ fun MoveDialog(all: List<FolderEntity>, exclude: Set<Long>, onDismiss: () -> Uni
 }
 
 @Composable
-fun ConfirmDialog(msg: String, onDismiss: () -> Unit, onOk: () -> Unit) {
+fun ConfirmDialog(msg: String, onDismiss: () -> Unit, okLabel: String = "Hapus", onOk: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss, text = { Text(msg) },
-        confirmButton = { TextButton(onClick = onOk) { Text("Hapus", color = Color(0xFFDB3A26)) } },
+        confirmButton = { TextButton(onClick = onOk) { Text(okLabel, color = Color(0xFFDB3A26)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 }
@@ -490,6 +550,152 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: (
                     "${pager.currentPage + 1} / ${pages.size}", color = Color.White,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
+            }
+        }
+    }
+}
+
+/** Item teratas di Tempat sampah: yang induknya tidak ikut terhapus bersamaan (stempel waktu berbeda). */
+fun trashTop(tf: List<FolderEntity>, td: List<DocumentEntity>): Pair<List<FolderEntity>, List<DocumentEntity>> {
+    val byId = tf.associateBy { it.id }
+    val fs = tf.filter { f -> val p = f.parentId?.let { byId[it] }; p == null || p.deletedAt != f.deletedAt }
+    val ds = td.filter { d -> val p = d.folderId?.let { byId[it] }; p == null || p.deletedAt != d.deletedAt }
+    return fs.sortedByDescending { it.deletedAt } to ds.sortedByDescending { it.deletedAt }
+}
+
+private fun trashLeft(deletedAt: Long?): String {
+    val t = deletedAt ?: return ""
+    val ms = Repo.TRASH_MS - (System.currentTimeMillis() - t)
+    val days = Math.ceil(ms / 86_400_000.0).toInt()
+    val when_ = dateFmt.format(t)
+    return if (days <= 0) "Dihapus $when_ • segera dihapus permanen" else "Dihapus $when_ • sisa $days hari"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrashScreen(vm: MainVM) {
+    val tf by vm.trashFolders.collectAsState()
+    val td by vm.trashDocs.collectAsState()
+    val (folders, docs) = remember(tf, td) { trashTop(tf, td) }
+    val n = folders.size + docs.size
+    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    BackHandler { vm.showTrash.value = false }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Teal, titleContentColor = Color.White,
+                navigationIconContentColor = Color.White, actionIconContentColor = Color.White
+            ),
+            navigationIcon = { IconButton(onClick = { vm.showTrash.value = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
+            title = { Text("Tempat sampah ($n)") },
+            actions = {
+                if (n > 0) TextButton(onClick = {
+                    confirm = "Hapus permanen SEMUA isi Tempat sampah ($n item)? Tidak bisa dibatalkan." to { vm.emptyTrash() }
+                }) { Text("Kosongkan", color = Color.White) }
+            }
+        )
+    }) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            if (n == 0) Text(
+                "Tempat sampah kosong.\nItem yang dihapus disimpan di sini ${Repo.TRASH_DAYS} hari sebelum dihapus permanen.",
+                Modifier.align(Alignment.Center).padding(24.dp), color = Color.Gray, textAlign = TextAlign.Center
+            )
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(folders, key = { "tf${it.id}" }) { f ->
+                    val inside = remember(tf, td) {
+                        val ids = listOf(f.id) + descendantIds(tf, f.id)
+                        td.count { it.folderId in ids }
+                    }
+                    TrashRow(
+                        thumb = { FolderIcon(Color(f.color), Modifier.size(64.dp, 52.dp)) },
+                        title = f.name,
+                        line1 = "Folder • $inside dokumen",
+                        line2 = trashLeft(f.deletedAt),
+                        onRestore = { vm.restoreFolder(f) },
+                        onPurge = {
+                            confirm = "Hapus permanen folder \"${f.name}\" beserta isinya? Tidak bisa dibatalkan." to { vm.purgeFolder(f) }
+                        }
+                    )
+                }
+                items(docs, key = { "td${it.id}" }) { d ->
+                    TrashRow(
+                        thumb = {
+                            AsyncImage(
+                                model = vm.repo.cover(d.id), contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
+                            )
+                        },
+                        title = d.title,
+                        line1 = "${d.pageCount} Hal, ${fmtSize(d.sizeBytes)}",
+                        line2 = trashLeft(d.deletedAt),
+                        onRestore = { vm.restoreDoc(d) },
+                        onPurge = {
+                            confirm = "Hapus permanen dokumen \"${d.title}\"? Tidak bisa dibatalkan." to { vm.purgeDoc(d) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    confirm?.let { (msg, act) ->
+        ConfirmDialog(msg, { confirm = null }, "Hapus permanen") { act(); confirm = null }
+    }
+}
+
+@Composable
+private fun TrashRow(
+    thumb: @Composable () -> Unit, title: String, line1: String, line2: String,
+    onRestore: () -> Unit, onPurge: () -> Unit
+) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(72.dp, 64.dp), contentAlignment = Alignment.Center) { thumb() }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(line1, fontSize = 13.sp, color = Color.Gray)
+                Text(line2, fontSize = 12.sp, color = Color.Gray)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onRestore) { Text("Pulihkan") }
+            TextButton(onClick = onPurge) { Text("Hapus permanen", color = Color(0xFFDB3A26)) }
+        }
+        HorizontalDivider()
+    }
+}
+
+/** Bilah bawah saat mode pilih: Hapus, Pindahkan, Bagikan, Lainnya (Ganti nama bila satu item, Ekspor). */
+@Composable
+private fun SelectionBar(
+    single: Boolean, onDelete: () -> Unit, onMove: () -> Unit, onShare: () -> Unit,
+    onRename: () -> Unit, onExport: () -> Unit
+) {
+    var more by remember { mutableStateOf(false) }
+    @Composable
+    fun Item(label: String, icon: @Composable () -> Unit, onClick: () -> Unit) {
+        Column(
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            icon()
+            Text(label, color = Color.White, fontSize = 12.sp)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().background(Teal).navigationBarsPadding().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Item("Hapus", { Icon(Icons.Default.Delete, null, tint = Color.White) }, onDelete)
+        Item("Pindahkan", { Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Color.White) }, onMove)
+        Item("Bagikan", { Icon(Icons.Default.Share, null, tint = Color.White) }, onShare)
+        Box {
+            Item("Lainnya", { Icon(Icons.Default.MoreVert, null, tint = Color.White) }) { more = true }
+            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                if (single) DropdownMenuItem(text = { Text("Ganti nama") }, onClick = { more = false; onRename() })
+                DropdownMenuItem(text = { Text("Ekspor (ZIP)") }, onClick = { more = false; onExport() })
             }
         }
     }

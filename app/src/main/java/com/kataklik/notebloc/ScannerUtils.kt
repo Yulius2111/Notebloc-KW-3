@@ -66,6 +66,20 @@ object DocumentExporter {
      * disisipkan apa adanya (DCTDecode) tanpa decode, jadi hemat memori untuk puluhan/ratusan halaman
      * dan kualitas tidak turun.
      */
+    /** Decode PNG/WebP lalu simpan sebagai JPEG q95 di atas latar putih (transparansi diratakan). */
+    private fun reencodeJpeg(f: File): ByteArray {
+        val src = BitmapFactory.decodeFile(f.path) ?: return ByteArray(0)
+        val flat = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(flat)
+        cv.drawColor(android.graphics.Color.WHITE)
+        cv.drawBitmap(src, 0f, 0f, null)
+        src.recycle()
+        val bos = java.io.ByteArrayOutputStream(1 shl 18)
+        flat.compress(Bitmap.CompressFormat.JPEG, 95, bos)
+        flat.recycle()
+        return bos.toByteArray()
+    }
+
     fun exportToPdf(files: List<File>, out: OutputStream) {
         val n = files.size
         val off = LongArray(3 + 3 * n)          // indeks = nomor objek
@@ -96,6 +110,10 @@ object DocumentExporter {
             val content = String.format(Locale.US, "q %.2f 0 0 %.2f %.2f %.2f cm /Im0 Do Q", dw, dh, (pw - dw) / 2, (ph - dh) / 2)
                 .toByteArray(Charsets.ISO_8859_1)
 
+            // JPEG disisipkan apa adanya; PNG/WebP diubah dulu ke JPEG (PDF dasar hanya mengenal DCT)
+            val conv: ByteArray? = if (ImageCodec.isJpeg(f)) null else reencodeJpeg(f)
+            val dataLen = conv?.size?.toLong() ?: f.length()
+
             val pageN = 3 + 3 * k
             val contN = pageN + 1
             val imgN = pageN + 2
@@ -106,8 +124,8 @@ object DocumentExporter {
             w(content)
             w("\nendstream\nendobj\n")
             off[imgN] = pos
-            w("$imgN 0 obj\n<< /Type /XObject /Subtype /Image /Width $iw /Height $ih /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${f.length()} >>\nstream\n")
-            f.inputStream().use { i ->
+            w("$imgN 0 obj\n<< /Type /XObject /Subtype /Image /Width $iw /Height $ih /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length $dataLen >>\nstream\n")
+            if (conv != null) { o.write(conv); pos += conv.size } else f.inputStream().use { i ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
                     val r = i.read(buf)
