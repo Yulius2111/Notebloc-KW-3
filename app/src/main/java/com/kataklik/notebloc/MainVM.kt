@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
 
-enum class SortBy { NAME, DATE }
+enum class SortBy { NAME, DATE, MANUAL }
 
 /** Kemajuan ekspor: [frac] 0..1 dan perkiraan sisa waktu [eta] (teks). */
 data class ExportProg(val frac: Float, val eta: String)
@@ -32,7 +32,15 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var pendingCamera: File? = null
     val currentId = MutableStateFlow<Long?>(null)
     val query = MutableStateFlow("")
-    val sort = MutableStateFlow(SortBy.DATE)
+    private val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+    val sort = MutableStateFlow(
+        runCatching { SortBy.valueOf(prefs.getString("sort", null) ?: "DATE") }.getOrDefault(SortBy.DATE)
+    )
+    val glass = MutableStateFlow(
+        runCatching { GlassPreset.valueOf(prefs.getString("glass", null) ?: "SOLID") }.getOrDefault(GlassPreset.SOLID)
+    )
+    fun setGlass(p: GlassPreset) { glass.value = p; prefs.edit().putString("glass", p.name).apply() }
+    fun setSort(s: SortBy) { sort.value = s; prefs.edit().putString("sort", s.name).apply() }
     val grid = MutableStateFlow(false)
     val openDocId = MutableStateFlow<Long?>(null)
     /** Halaman yang sedang dilihat di viewer (mulai 0); null = tampilkan grid halaman dokumen. */
@@ -82,12 +90,19 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         val q = q0.trim().lowercase()
         var fl = if (q.isEmpty()) fs.filter { it.parentId == cur } else fs.filter { it.name.lowercase().contains(q) }
         var dl = if (q.isEmpty()) ds.filter { it.folderId == cur } else ds.filter { it.title.lowercase().contains(q) }
-        if (so == SortBy.NAME) {
-            fl = fl.sortedBy { it.name.lowercase() }
-            dl = dl.sortedBy { it.title.lowercase() }
-        } else {
-            fl = fl.sortedByDescending { it.createdAt }
-            dl = dl.sortedByDescending { it.createdAt }
+        when (so) {
+            SortBy.NAME -> {
+                fl = fl.sortedBy { it.name.lowercase() }
+                dl = dl.sortedBy { it.title.lowercase() }
+            }
+            SortBy.MANUAL -> {
+                fl = fl.sortedWith(compareBy<FolderEntity> { it.sortPos }.thenByDescending { it.createdAt })
+                dl = dl.sortedWith(compareBy<DocumentEntity> { it.sortPos }.thenByDescending { it.createdAt })
+            }
+            SortBy.DATE -> {
+                fl = fl.sortedByDescending { it.createdAt }
+                dl = dl.sortedByDescending { it.createdAt }
+            }
         }
         val path = generateSequence(fs.find { it.id == cur }) { p -> fs.find { it.id == p.parentId } }.toList().reversed()
         return UiState(cur, path, fl.map { stat(it) }, dl, ds.size, fs, ds)
@@ -179,6 +194,26 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteDoc(d: DocumentEntity) = viewModelScope.launch { repo.deleteDoc(d) }
+
+    /** Urutan manual hasil seret-lepas di daftar: berlaku untuk folder & dokumen di tingkat yang sedang dibuka. */
+    fun saveOrder(folderIds: List<Long>, docIds: List<Long>) {
+        setSort(SortBy.MANUAL)
+        viewModelScope.launch { repo.saveOrder(folderIds, docIds) }
+    }
+    fun reorderPages(d: DocumentEntity, order: List<Int>) { viewModelScope.launch { repo.reorderPages(d, order) } }
+
+    /** Nama berkas ekspor: backup global = backup_TANGGAL_JAM-MENIT; sebagian = NamaItem[_+N]_TANGGAL_JAM-MENIT. */
+    fun exportFileName(): String {
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm", java.util.Locale.US).format(java.util.Date())
+        val sel = pendingExport ?: return "backup_$stamp.zip"
+        val st = state.value
+        val names = sel.folderIds.mapNotNull { id -> st.allFolders.find { it.id == id }?.name } +
+            sel.docIds.mapNotNull { id -> st.allDocs.find { it.id == id }?.title }
+        val base = names.firstOrNull()?.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_")?.trim()?.take(60)
+            ?.takeIf { it.isNotBlank() } ?: "backup"
+        val extra = if (names.size > 1) "_+${names.size - 1}" else ""
+        return "$base${extra}_$stamp.zip"
+    }
 
     fun openDoc(id: Long) { openPage.value = null; openDocId.value = id }
     fun setCover(d: DocumentEntity, pageIdx: Int) { coverPickId.value = null; viewModelScope.launch { repo.setCover(d, pageIdx) } }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -166,6 +167,36 @@ class Repo(private val ctx: Context) {
         val dst = customCover(d.id)
         dst.delete()
         tmp.renameTo(dst)
+        touch(d)
+    }
+
+    /** Simpan urutan manual folder & dokumen (indeks tampil + 1; 0 = belum diatur). */
+    suspend fun saveOrder(folderIds: List<Long>, docIds: List<Long>) = withContext(Dispatchers.IO) {
+        AppDb.get(ctx).withTransaction {
+            folderIds.forEachIndexed { i, id -> dao.setFolderPos(id, i + 1) }
+            docIds.forEachIndexed { i, id -> dao.setDocPos(id, i + 1) }
+        }
+    }
+
+    /** Susun ulang halaman. order[posisiBaru] = indeks lama (mulai 0). Berkas p/t di-rename, idx di DB diperbarui. */
+    suspend fun reorderPages(d: DocumentEntity, order: List<Int>) = withContext(Dispatchers.IO) {
+        val dir = docDir(d.id)
+        val files = pageFiles(d.id)
+        if (order.size != files.size || order.sorted() != files.indices.toList()) return@withContext
+        val ents = dao.pagesOf(d.id).associateBy { it.idx }
+        files.indices.forEach { i ->
+            File(dir, "p%03d.jpg".format(i + 1)).renameTo(File(dir, "tmp_p$i"))
+            File(dir, "t%03d.jpg".format(i + 1)).takeIf { it.exists() }?.renameTo(File(dir, "tmp_t$i"))
+        }
+        val now = System.currentTimeMillis()
+        order.forEachIndexed { pos, old ->
+            val p = File(dir, "p%03d.jpg".format(pos + 1))
+            File(dir, "tmp_p$old").renameTo(p)
+            p.setLastModified(now + pos)   // cap waktu unik: cache gambar tidak salah tampil
+            File(dir, "tmp_t$old").takeIf { it.exists() }?.renameTo(File(dir, "t%03d.jpg".format(pos + 1)))
+        }
+        val upd = order.mapIndexedNotNull { pos, old -> ents[old + 1]?.copy(idx = pos + 1) }
+        AppDb.get(ctx).withTransaction { dao.updatePages(upd) }
         touch(d)
     }
 

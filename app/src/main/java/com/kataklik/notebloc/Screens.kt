@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -26,7 +27,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -71,6 +77,7 @@ sealed interface Dlg {
     data class DeleteDoc(val d: DocumentEntity) : Dlg
     data class DeleteSel(val n: Int) : Dlg
     object MoveSel : Dlg
+    object Settings : Dlg
 }
 
 @Composable
@@ -90,6 +97,8 @@ fun App(
     val openPage by vm.openPage.collectAsState()
     val pickId by vm.coverPickId.collectAsState()
     val pickDoc = st.allDocs.find { it.id == pickId }
+    val glass by vm.glass.collectAsState()
+    CompositionLocalProvider(LocalGlass provides glass) {
     Box(Modifier.fillMaxSize()) {
         if (vm.scan.active) {
             ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
@@ -107,7 +116,8 @@ fun App(
             BackHandler { vm.openDocId.value = null }
             DocGridScreen(
                 vm, doc, pickCover = false, onBack = { vm.openDocId.value = null },
-                onShare = { onShare(doc) }, onOpen = { vm.openPage.value = it }
+                onShare = { onShare(doc) }, onOpen = { vm.openPage.value = it },
+                onReorder = { vm.reorderPages(doc, it) }
             )
         } else if (showTrash) {
             TrashScreen(vm)
@@ -161,6 +171,7 @@ fun App(
             )
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -183,6 +194,31 @@ fun HomeScreen(
     val tFolders by vm.trashFolders.collectAsState()
     val tDocs by vm.trashDocs.collectAsState()
     val trashN = trashTop(tFolders, tDocs).let { it.first.size + it.second.size }
+
+    // seret-lepas: urutan sementara selama/ sesaat setelah diseret (sebelum tersimpan di DB)
+    val gridState = rememberLazyGridState()
+    val drag = remember { GridDragState() }
+    var ovF by remember { mutableStateOf<List<Long>?>(null) }
+    var ovD by remember { mutableStateOf<List<Long>?>(null) }
+    LaunchedEffect(st.folderId, query) { ovF = null; ovD = null }
+    LaunchedEffect(st.folders, st.docs) {
+        if (!drag.active) {
+            if (ovF != null && ovF == st.folders.map { it.f.id }) ovF = null
+            if (ovD != null && ovD == st.docs.map { it.id }) ovD = null
+        }
+    }
+    val shownFolders = remember(st.folders, ovF) {
+        ovF?.let { ids ->
+            val m = st.folders.associateBy { it.f.id }
+            ids.mapNotNull { m[it] } + st.folders.filter { it.f.id !in ids }
+        } ?: st.folders
+    }
+    val shownDocs = remember(st.docs, ovD) {
+        ovD?.let { ids ->
+            val m = st.docs.associateBy { it.id }
+            ids.mapNotNull { m[it] } + st.docs.filter { it.id !in ids }
+        } ?: st.docs
+    }
 
     BackHandler(enabled = searching || st.folderId != null) {
         if (searching) { searching = false; vm.query.value = "" } else vm.up()
@@ -214,6 +250,11 @@ fun HomeScreen(
                     onClick = { scope.launch { drawer.close() }; vm.showTrash.value = true },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
+                NavigationDrawerItem(
+                    label = { Text("Pengaturan") }, selected = false,
+                    onClick = { scope.launch { drawer.close() }; dlg = Dlg.Settings },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
                 Spacer(Modifier.weight(1f))
                 Text(
                     "Versi " + AppSettings.versionText(ctx), color = Color.Gray, fontSize = 12.sp,
@@ -225,8 +266,9 @@ fun HomeScreen(
     Scaffold(
         topBar = {
             if (selecting) TopAppBar(
+                modifier = Modifier.glassEdge(false),
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Teal, titleContentColor = white,
+                    containerColor = LocalGlass.current.color, titleContentColor = white,
                     navigationIconContentColor = white, actionIconContentColor = white
                 ),
                 navigationIcon = { IconButton(onClick = { vm.clearSel() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Batal pilih") } },
@@ -238,8 +280,9 @@ fun HomeScreen(
                     }
                 }
             ) else TopAppBar(
+                modifier = Modifier.glassEdge(false),
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Teal, titleContentColor = white,
+                    containerColor = LocalGlass.current.color, titleContentColor = white,
                     navigationIconContentColor = white, actionIconContentColor = white
                 ),
                 navigationIcon = {
@@ -269,8 +312,9 @@ fun HomeScreen(
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Folder baru") }, onClick = { menu = false; dlg = Dlg.NewFolder })
-                            DropdownMenuItem(text = { Text("Urutkan: nama") }, onClick = { menu = false; vm.sort.value = SortBy.NAME })
-                            DropdownMenuItem(text = { Text("Urutkan: tanggal") }, onClick = { menu = false; vm.sort.value = SortBy.DATE })
+                            DropdownMenuItem(text = { Text("Urutkan: nama") }, onClick = { menu = false; vm.setSort(SortBy.NAME) })
+                            DropdownMenuItem(text = { Text("Urutkan: tanggal") }, onClick = { menu = false; vm.setSort(SortBy.DATE) })
+                            DropdownMenuItem(text = { Text("Urutkan: manual (tahan & geser)") }, onClick = { menu = false; vm.setSort(SortBy.MANUAL) })
                             DropdownMenuItem(
                                 text = { Text(if (grid) "Tampilan daftar" else "Tampilan grid") },
                                 onClick = { menu = false; vm.grid.value = !grid }
@@ -296,7 +340,7 @@ fun HomeScreen(
                 },
                 onExport = { vm.pendingExport = vm.selectedExport(); vm.clearSel(); onExport() }
             ) else Row(
-                Modifier.fillMaxWidth().background(Teal).navigationBarsPadding().padding(12.dp),
+                Modifier.fillMaxWidth().background(LocalGlass.current.color).glassEdge(true).navigationBarsPadding().padding(12.dp),
                 horizontalArrangement = Arrangement.Center
             ) {
                 BigBtn(onGallery) {
@@ -320,9 +364,28 @@ fun HomeScreen(
                 if (query.isBlank()) "Belum ada isi.\nKamera: foto & scan.\nGaleri: pilih banyak foto sekaligus (bulk)." else "Tidak ditemukan.",
                 Modifier.align(Alignment.Center), color = Color.Gray, textAlign = TextAlign.Center
             )
-            LazyVerticalGrid(columns = GridCells.Fixed(if (grid) 2 else 1), modifier = Modifier.fillMaxSize()) {
-                items(st.folders, key = { "f${it.f.id}" }) { fi ->
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (grid) 2 else 1), state = gridState,
+                modifier = Modifier.fillMaxSize().gridReorder(
+                    grid = gridState, drag = drag, scope = scope, enabled = query.isBlank(),
+                    canSwap = { a, b -> (a as String).first() == (b as String).first() },
+                    onSwap = { a, b ->
+                        val ka = a as String; val kb = b as String
+                        if (ka.startsWith("f")) {
+                            ovF = moveItem(ovF ?: st.folders.map { it.f.id }, ka.drop(1).toLong(), kb.drop(1).toLong())
+                        } else {
+                            ovD = moveItem(ovD ?: st.docs.map { it.id }, ka.drop(1).toLong(), kb.drop(1).toLong())
+                        }
+                    },
+                    onDrop = {
+                        if (ovF != null || ovD != null)
+                            vm.saveOrder(ovF ?: st.folders.map { it.f.id }, ovD ?: st.docs.map { it.id })
+                    }
+                )
+            ) {
+                items(shownFolders, key = { "f${it.f.id}" }) { fi ->
                     Cell(
+                        modifier = Modifier.dragItem("f${fi.f.id}", gridState, drag),
                         grid = grid,
                         thumb = { FolderIcon(Color(fi.f.color), Modifier.size(80.dp, 64.dp)) },
                         title = fi.f.name,
@@ -338,8 +401,9 @@ fun HomeScreen(
                         )
                     )
                 }
-                items(st.docs, key = { "d${it.id}" }) { d ->
+                items(shownDocs, key = { "d${it.id}" }) { d ->
                     Cell(
+                        modifier = Modifier.dragItem("d${d.id}", gridState, drag),
                         grid = grid,
                         thumb = {
                             AsyncImage(
@@ -378,6 +442,34 @@ fun HomeScreen(
             val excl = remember(sel, st.allFolders) { (fids + fids.flatMap { descendantIds(st.allFolders, it) }).toSet() }
             MoveDialog(st.allFolders, excl, { dlg = null }) { vm.moveSelected(it); dlg = null }
         }
+        Dlg.Settings -> {
+            val cur by vm.glass.collectAsState()
+            AlertDialog(
+                onDismissRequest = { dlg = null }, title = { Text("Pengaturan") },
+                text = {
+                    Column {
+                        Text("Tampilan bar (atas, bawah, judul & info halaman)", fontSize = 14.sp, color = Color.Gray)
+                        Spacer(Modifier.height(8.dp))
+                        GlassPreset.values().forEach { p ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { vm.setGlass(p) }.padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = p == cur, onClick = { vm.setGlass(p) })
+                                Box(
+                                    Modifier.size(56.dp, 28.dp).clip(RoundedCornerShape(4.dp))
+                                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.White, Color(0xFF9E9E9E))))
+                                        .background(p.color)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(p.label)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dlg = null }) { Text("Tutup") } }
+            )
+        }
         Dlg.NewFolder -> NewFolderDialog({ dlg = null }) { n, c -> vm.createFolder(n, c); dlg = null }
         is Dlg.RenameFolder -> NameDialog("Ganti nama folder", d.f.name, { dlg = null }) { vm.renameFolder(d.f, it); dlg = null }
         is Dlg.RenameDoc -> NameDialog("Ganti nama dokumen", d.d.title, { dlg = null }) { vm.renameDoc(d.d, it); dlg = null }
@@ -404,7 +496,8 @@ fun HomeScreen(
 fun Cell(
     grid: Boolean, thumb: @Composable () -> Unit, title: String, lines: List<String>,
     onClick: () -> Unit, actions: List<Pair<String, () -> Unit>>,
-    selecting: Boolean = false, checked: Boolean = false, onLong: () -> Unit = {}
+    selecting: Boolean = false, checked: Boolean = false, onLong: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     var open by remember { mutableStateOf(false) }
     val menu: @Composable () -> Unit = if (selecting) {
@@ -418,7 +511,7 @@ fun Cell(
         }
     } }
     if (!grid) {
-        Column {
+        Column(modifier) {
             Row(
                 Modifier.fillMaxWidth().background(if (checked) Color(0x2200969B) else Color.Transparent)
                     .combinedClickable(onClick = onClick, onLongClick = onLong).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
@@ -437,7 +530,7 @@ fun Cell(
         }
     } else {
         Column(
-            Modifier.padding(8.dp).clip(RoundedCornerShape(8.dp))
+            modifier.padding(8.dp).clip(RoundedCornerShape(8.dp))
                 .background(if (checked) Color(0x2200969B) else Color.Transparent)
                 .combinedClickable(onClick = onClick, onLongClick = onLong)
         ) {
@@ -549,7 +642,10 @@ private val pageDateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 /** Judul bilah atas: kecil dan boleh 2 baris supaya nama dokumen selalu terbaca. */
 @Composable
 private fun BarTitle(t: String) =
-    Text(t, fontSize = 15.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(
+        t, fontSize = 18.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        style = LocalTextStyle.current.copy(shadow = LocalGlass.current.textShadow)
+    )
 
 /**
  * Isi dokumen = grid 2 kolom thumbnail halaman (nomor, tanggal, ukuran). Ketuk halaman -> viewer yang bisa digeser.
@@ -559,15 +655,23 @@ private fun BarTitle(t: String) =
 @Composable
 fun DocGridScreen(
     vm: MainVM, doc: DocumentEntity, pickCover: Boolean,
-    onBack: () -> Unit, onShare: () -> Unit, onOpen: (Int) -> Unit, onAuto: () -> Unit = {}
+    onBack: () -> Unit, onShare: () -> Unit, onOpen: (Int) -> Unit, onAuto: () -> Unit = {},
+    onReorder: (List<Int>) -> Unit = {}
 ) {
     val pages = remember(doc.id, doc.pageCount, doc.modifiedAt) { vm.repo.pageFiles(doc.id) }
     val meta by produceState(emptyList<PageEntity>(), doc.id) { value = vm.repo.pagesOf(doc.id) }
     val byIdx = remember(meta) { meta.associateBy { it.idx } }
+    // urutan sementara saat diseret; ditandai modifiedAt dokumen sehingga otomatis tidak berlaku setelah tersimpan
+    val gridState = rememberLazyGridState()
+    val drag = remember { GridDragState() }
+    val scope = rememberCoroutineScope()
+    var ov by remember { mutableStateOf<Pair<Long, List<Int>>?>(null) }
+    val order = ov?.takeIf { it.first == doc.modifiedAt }?.second ?: pages.indices.toList()
     Scaffold(topBar = {
         TopAppBar(
+            modifier = Modifier.glassEdge(false),
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Teal, titleContentColor = Color.White,
+                containerColor = LocalGlass.current.color, titleContentColor = Color.White,
                 navigationIconContentColor = Color.White, actionIconContentColor = Color.White
             ),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
@@ -579,29 +683,90 @@ fun DocGridScreen(
         )
     }) { pad ->
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2), modifier = Modifier.padding(pad).fillMaxSize(),
+            columns = GridCells.Fixed(2), state = gridState,
+            modifier = Modifier.padding(pad).fillMaxSize().gridReorder(
+                grid = gridState, drag = drag, scope = scope, enabled = !pickCover,
+                canSwap = { _, _ -> true },
+                onSwap = { a, b ->
+                    val ia = (a as String).drop(1).toInt(); val ib = (b as String).drop(1).toInt()
+                    ov = doc.modifiedAt to moveItem(order, ia, ib)
+                },
+                onDrop = {
+                    val o = ov
+                    if (o != null && o.first == doc.modifiedAt && o.second != pages.indices.toList()) onReorder(o.second)
+                }
+            ),
             contentPadding = PaddingValues(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            itemsIndexed(pages, key = { _, f -> f.name }) { i, f ->
-                val ts = byIdx[i + 1]?.createdAt?.takeIf { it > 0 } ?: doc.createdAt
-                Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFFEEEEEE)).clickable { onOpen(i) }) {
+            itemsIndexed(order, key = { _, old -> "p$old" }) { pos, old ->
+                val f = pages[old]
+                val e = byIdx[old + 1]
+                val ts = e?.createdAt?.takeIf { it > 0 } ?: doc.createdAt
+                val glass = LocalGlass.current
+                val dens = LocalDensity.current
+                var topPx by remember { mutableIntStateOf(0) }
+                var botPx by remember { mutableIntStateOf(0) }
+                val hasTitle = !e?.title.isNullOrBlank()
+                val canBlur = glass.blurDp > 0 && android.os.Build.VERSION.SDK_INT >= 31
+                val shadowStyle = LocalTextStyle.current.copy(shadow = glass.textShadow)
+                BoxWithConstraints(
+                    Modifier.dragItem("p$old", gridState, drag)
+                        .fillMaxWidth().aspectRatio(1f).background(Color(0xFFEEEEEE)).clickable { onOpen(pos) }
+                ) {
+                    val cw = maxWidth
+                    val chh = maxHeight
                     AsyncImage(
                         model = f, contentDescription = null,
                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                     )
-                    Row(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Teal.copy(alpha = 0.92f))
+                    // kaca buram: salinan gambar yang diburamkan hanya di area strip (Android 12+)
+                    if (canBlur && hasTitle && topPx > 0) Box(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth().height(with(dens) { topPx.toDp() }).clipToBounds()
+                    ) {
+                        AsyncImage(
+                            model = f, contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.requiredSize(cw, chh).align(Alignment.TopStart)
+                                .blur(glass.blurDp.dp, BlurredEdgeTreatment.Rectangle)
+                        )
+                    }
+                    if (canBlur && botPx > 0) Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(dens) { botPx.toDp() }).clipToBounds()
+                    ) {
+                        AsyncImage(
+                            model = f, contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.requiredSize(cw, chh).align(Alignment.BottomStart)
+                                .blur(glass.blurDp.dp, BlurredEdgeTreatment.Rectangle)
+                        )
+                    }
+                    // judul halaman di atas (maks. 2 baris), seperti Notebloc asli
+                    if (hasTitle) Box(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { topPx = it.height }
+                            .background(glass.color).glassEdge(false)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            e?.title.orEmpty(), color = Color.White, fontSize = 16.sp, lineHeight = 19.sp,
+                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = shadowStyle
+                        )
+                    }
+                    // nomor + tanggal + ukuran di bawah: font 12sp supaya selalu muat satu baris
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { botPx = it.height }
+                            .background(glass.color).glassEdge(true)
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(Modifier.border(1.dp, Color.White).padding(horizontal = 3.dp)) {
-                            Text("%02d".format(i + 1), color = Color.White, fontSize = 14.sp)
+                            Text("%02d".format(pos + 1), color = Color.White, fontSize = 13.sp, style = shadowStyle)
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             "${pageDateFmt.format(ts)}, ${fmtSize(f.length())}", color = Color.White,
-                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                            style = shadowStyle
                         )
                     }
                 }
@@ -619,8 +784,9 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
     val cur = meta.getOrNull(pager.currentPage)
     Scaffold(topBar = {
         TopAppBar(
+            modifier = Modifier.glassEdge(false),
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Teal, titleContentColor = Color.White,
+                containerColor = LocalGlass.current.color, titleContentColor = Color.White,
                 navigationIconContentColor = Color.White, actionIconContentColor = Color.White
             ),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
@@ -687,8 +853,9 @@ fun TrashScreen(vm: MainVM) {
 
     Scaffold(topBar = {
         TopAppBar(
+            modifier = Modifier.glassEdge(false),
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Teal, titleContentColor = Color.White,
+                containerColor = LocalGlass.current.color, titleContentColor = Color.White,
                 navigationIconContentColor = Color.White, actionIconContentColor = Color.White
             ),
             navigationIcon = { IconButton(onClick = { vm.showTrash.value = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
@@ -789,7 +956,7 @@ private fun SelectionBar(
         }
     }
     Row(
-        Modifier.fillMaxWidth().background(Teal).navigationBarsPadding().padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().background(LocalGlass.current.color).glassEdge(true).navigationBarsPadding().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
         Item("Hapus", { Icon(Icons.Default.Delete, null, tint = Color.White) }, onDelete)

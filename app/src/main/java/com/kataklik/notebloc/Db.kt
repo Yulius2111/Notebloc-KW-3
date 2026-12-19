@@ -15,7 +15,9 @@ data class FolderEntity(
     val createdAt: Long,
     val srcId: Long? = null,
     /** Waktu masuk Tempat sampah (ms); null = aktif. Dihapus permanen setelah 30 hari. */
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    /** Urutan manual (seret-lepas); 0 = belum diatur (tampil paling atas, terbaru dulu). */
+    @ColumnInfo(defaultValue = "0") val sortPos: Int = 0
 )
 
 @Entity(tableName = "documents")
@@ -28,7 +30,8 @@ data class DocumentEntity(
     val createdAt: Long,
     val srcId: Long? = null,
     @ColumnInfo(defaultValue = "0") val modifiedAt: Long = 0,
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val sortPos: Int = 0
 )
 
 /** Metadata per halaman (judul, catatan, OCR, coretan, parameter crop). Gambar ada di docs/<id>/pNNN.jpg. */
@@ -71,6 +74,9 @@ interface AppDao {
     @Query("SELECT * FROM documents WHERE srcId IS NOT NULL AND deletedAt IS NULL") suspend fun importedDocs(): List<DocumentEntity>
     @Query("SELECT * FROM pages WHERE docId = :id ORDER BY idx") suspend fun pagesOf(id: Long): List<PageEntity>
     @Insert suspend fun insertPages(p: List<PageEntity>)
+    @Update suspend fun updatePages(p: List<PageEntity>)
+    @Query("UPDATE folders SET sortPos = :p WHERE id = :id") suspend fun setFolderPos(id: Long, p: Int)
+    @Query("UPDATE documents SET sortPos = :p WHERE id = :id") suspend fun setDocPos(id: Long, p: Int)
     @Query("DELETE FROM pages WHERE docId IN (:ids)") suspend fun deletePages(ids: List<Long>)
 
     @Insert suspend fun insertFolder(f: FolderEntity): Long
@@ -105,7 +111,14 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 3, exportSchema = false)
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE folders ADD COLUMN sortPos INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE documents ADD COLUMN sortPos INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 4, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -113,7 +126,7 @@ abstract class AppDb : RoomDatabase() {
         @Volatile private var inst: AppDb? = null
         fun get(c: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(c.applicationContext, AppDb::class.java, "notebloc.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build().also { inst = it }
         }
     }

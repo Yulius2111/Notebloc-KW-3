@@ -58,3 +58,23 @@ lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan an
   berjalan dengan bar kemajuan + perkiraan sisa waktu (selesai -> notifikasi "Ekspor selesai").
 - **Selama ekspor/impor layar terkunci**: sentuhan, geser (menu samping) dan tombol kembali diabaikan.
 - **Menu samping** (ikon 3 garis) lebarnya 300dp seperti Notebloc asli, tidak memenuhi seluruh layar.
+
+## Versi 13 (zip v13)
+
+- **Nama berkas ekspor**: backup global `backup_2026-12-19_10-04.zip` (tanggal + jam-menit). Ekspor sebagian
+  (folder/dokumen terpilih) diawali nama item: `NamaFolder_2026-12-19_10-04.zip`, atau `NamaItem_+2_...` bila banyak.
+- **Seret-lepas urutan**: tahan item lalu geser, item melayang mengikuti jari dan yang lain bergeser; layar ikut
+  menggulir di tepi atas/bawah. Berlaku untuk folder, dokumen (di daftar & grid), dan halaman di dalam dokumen
+  (berkas halaman di-rename + idx di DB diperbarui). Setelah seret di daftar, urutan otomatis jadi "Urutkan: manual"
+  (tersimpan, juga pilihan urutan tetap diingat setelah aplikasi ditutup). Basis data naik ke versi 4 (kolom sortPos).
+  Urutan manual folder/dokumen belum ikut ekspor (urutan halaman ikut karena nama berkas berurutan).
+- **Grid halaman**: judul halaman tampil di atas thumbnail (maks. 2 baris); bar bawah (nomor, tanggal, ukuran) 12sp
+  satu baris tanpa terpotong. Judul bilah atas viewer/grid diperbesar jadi 18sp (maks. 2 baris).
+
+## Versi 14 (zip v14)
+
+- **Pengaturan** (menu samping): pilih tampilan bar. **Solid (bawaan)** = tampilan lama; pilihan lain meniru kaca buram
+  (Kaca 1 85%, Kaca 2 65%, Kaca 4 Ocean, Kaca 5 40%): warna transparan, garis tepi putih tipis, bayangan teks.
+  Berlaku untuk bar atas, bar bawah, judul & info halaman di grid. Pilihan diingat.
+- Blur latar sungguhan hanya pada strip judul/info di grid halaman (butuh Android 12+); di bar atas/bawah efeknya
+  warna transparan karena di belakangnya tidak ada gambar.

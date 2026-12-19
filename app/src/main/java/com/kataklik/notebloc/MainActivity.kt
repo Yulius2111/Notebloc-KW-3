@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
         exportLauncher.launch(exportName)
     }
     private fun startExport() {
-        exportName = "backup_" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) + ".zip"
+        exportName = vm.exportFileName()
         val sp = getSharedPreferences("settings", MODE_PRIVATE)
         if (android.os.Build.VERSION.SDK_INT >= 33 && !sp.getBoolean("asked_notif", false) &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
