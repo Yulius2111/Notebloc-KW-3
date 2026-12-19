@@ -73,10 +73,12 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
             ctx.contentResolver.openInputStream(uri)!!.use { extract(it, tmp, progress) }
             val dbFile = File(tmp, "app.db")
             if (!dbFile.exists()) {
-                // bukan .nb-bak Notebloc: coba format ZIP ekspor kita sendiri (thumbnail/meta.json)
+                // bukan .nb-bak Notebloc: ZIP ekspor lama kita (thumbnail/meta.json) atau struktur folder biasa (format baru)
                 if (tmp.walkTopDown().any { it.name == "meta.json" && it.parentFile?.name == "thumbnail" })
                     return@withContext importOwn(tmp, progress, made)
-                error("Bukan file backup yang dikenal (tidak ada app.db maupun thumbnail/meta.json)")
+                if (tmp.walkTopDown().any { PageNames.isImage(it) })
+                    return@withContext importTree(tmp, progress, made)
+                error("Bukan file backup yang dikenal (tidak ada app.db, thumbnail/meta.json, maupun gambar)")
             }
             progress("Membaca database…")
             val sq = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
@@ -183,16 +185,17 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                     usable.forEachIndexed { i, p ->
                         val n = i + 1
                         val src = File(tmp, p.storage)
-                        moveFile(File(src, "result.jpg"), File(dir, "p%03d.jpg".format(n)))
-                        File(src, "thumbnail.jpg").takeIf { it.exists() }
-                            ?.let { moveFile(it, File(dir, "t%03d.jpg".format(n))) }
+                        // nama halaman = nama berkas (judul, atau nama asli foto); thumbnail Notebloc tidak dibawa
+                        val stem = p.title.ifBlank { p.original.substringAfterLast('/').substringBeforeLast('.') }
+                        val placed = repo.placePage(dir, stem, File(src, "result.jpg"), i)
+                        if (p.note.isNotBlank()) { val nf = repo.noteFile(docId, placed.name); nf.parentFile?.mkdirs(); nf.writeText(p.note) }
                         val info = File(src, "process.info").takeIf { it.exists() }?.readText()
                         if (p.note.isNotBlank()) nNote++
                         if (p.ocr.isNotBlank()) nOcr++
                         if (!p.markup.isNullOrBlank()) nMarkup++
                         entities.add(
                             PageEntity(
-                                docId = docId, idx = n, title = p.title, note = p.note, ocr = p.ocr,
+                                docId = docId, idx = n, fileName = placed.name, note = p.note, ocr = p.ocr,
                                 markup = p.markup?.takeIf { it.isNotBlank() }, processInfo = info,
                                 originalName = p.original, jpgQuality = p.quality, width = p.width, height = p.height,
                                 createdAt = p.created, modifiedAt = p.modified, srcId = p.id
@@ -200,7 +203,7 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                         )
                     }
                     dao.insertPages(entities)
-                    val size = dir.listFiles()?.sumOf { it.length() } ?: 0L
+                    val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                     dao.updateDoc(
                         DocumentEntity(
                             docId, r.title.ifBlank { "Document" }, parentNew, usable.size, size,
@@ -304,17 +307,18 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                 val ents = ArrayList<PageEntity>()
                 usable.forEachIndexed { k, p ->
                     val n = k + 1
-                    moveFile(File(dd, p.optString("file")), File(dir, "p%03d.jpg".format(n)))
-                    if (!p.isNull("thumb")) File(dd, "thumbnail/" + p.optString("thumb")).takeIf { it.exists() }
-                        ?.let { moveFile(it, File(dir, "t%03d.jpg".format(n))) }
+                    // nama halaman: judul bila ada, kalau tidak nama berkas; thumbnail di backup lama diabaikan
+                    val fstem = p.optString("title").ifBlank { p.optString("file").substringBeforeLast('.') }
+                    val placed = repo.placePage(dir, fstem, File(dd, p.optString("file")), k)
                     val note = p.optString("note"); val ocr = p.optString("ocr")
+                    if (note.isNotBlank()) { val nf = repo.noteFile(docId, placed.name); nf.parentFile?.mkdirs(); nf.writeText(note) }
                     val markup = if (p.isNull("markup")) null else p.optString("markup").takeIf { it.isNotBlank() }
                     if (note.isNotBlank()) nNote++
                     if (ocr.isNotBlank()) nOcr++
                     if (markup != null) nMarkup++
                     ents.add(
                         PageEntity(
-                            docId = docId, idx = n, title = p.optString("title"), note = note, ocr = ocr, markup = markup,
+                            docId = docId, idx = n, fileName = placed.name, note = note, ocr = ocr, markup = markup,
                             processInfo = if (p.isNull("processInfo")) null else p.optString("processInfo"),
                             originalName = p.optString("originalName"), jpgQuality = p.optInt("quality", 80),
                             width = p.optInt("width"), height = p.optInt("height"),
@@ -322,11 +326,8 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                         )
                     )
                 }
-                // thumbnail dokumen pilihan pengguna (bila ada di backup)
-                if (!meta.isNull("cover")) File(dd, "thumbnail/" + meta.optString("cover")).takeIf { it.exists() }
-                    ?.let { moveFile(it, File(dir, "cover.jpg")) }
                 dao.insertPages(ents)
-                val size = dir.listFiles()?.sumOf { it.length() } ?: 0L
+                val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                 dao.updateDoc(
                     DocumentEntity(docId, title, folderId, usable.size, size, created, null, meta.optLong("modifiedAt", 0L))
                 )
@@ -335,6 +336,88 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
         }
         made.clear()
         return ImportResult(nFolders, nDocs, nPages, nNote, nOcr, nMarkup, 0, missing, empty, existing, verified)
+    }
+
+
+    // ---------- format baru: struktur folder biasa (gambar + note/<nama>.txt), lihat BackupExporter ----------
+
+    private suspend fun importTree(tmp: File, progress: (String) -> Unit, made: MutableList<File>): ImportResult {
+        val dao = db.dao()
+        val rootPath = tmp.canonicalPath
+        fun rel(f: File) = f.canonicalPath.removePrefix(rootPath).trimStart(File.separatorChar).replace(File.separatorChar, '/')
+        fun imagesIn(d: File) = d.listFiles { f -> PageNames.isImage(f) }?.toList() ?: emptyList()
+
+        // dokumen = folder yang langsung berisi gambar (folder "note" tidak dihitung)
+        val allDirs = tmp.walkTopDown().filter { it.isDirectory && it != tmp && it.name != PageNames.NOTE_DIR }.toList()
+        val docDirs = allDirs.filter { imagesIn(it).isNotEmpty() }.sortedBy { rel(it) }
+        val rootImages = imagesIn(tmp)
+        val plainDirs = allDirs.filter { it !in docDirs }.map { rel(it) }.sorted()
+
+        val allFolders = dao.allFolders().toMutableList()
+        val allDocs = dao.allDocs()
+        val cache = HashMap<String, Long?>()
+        var nFolders = 0; var nDocs = 0; var nPages = 0; var nNote = 0
+        var empty = 0; var existing = 0
+
+        db.withTransaction {
+            suspend fun ensure(path: String): Long? {
+                if (path.isEmpty()) return null
+                if (cache.containsKey(path)) return cache[path]
+                val parent = ensure(path.substringBeforeLast('/', ""))
+                val name = path.substringAfterLast('/')
+                val found = allFolders.firstOrNull { it.parentId == parent && it.name == name }
+                val id = if (found != null) found.id else {
+                    val now = System.currentTimeMillis()
+                    val color = FolderColors[0]
+                    val nid = dao.insertFolder(FolderEntity(name = name, parentId = parent, color = color, createdAt = now))
+                    allFolders.add(FolderEntity(nid, name, parent, color, now))
+                    nFolders++
+                    nid
+                }
+                cache[path] = id
+                return id
+            }
+            // folder kosong ikut dipulihkan
+            for (p in plainDirs) ensure(p)
+
+            suspend fun importDoc(dd: File, title: String, folderId: Long?, imgs: List<File>, noteDir: File) {
+                val sorted = imgs.sortedWith(compareBy<File>({ it.lastModified() / 1000 }, { it.name.lowercase() }))
+                // sudah ada (judul sama di folder yang sama dengan nama halaman yang sama) -> lewati
+                val dup = allDocs.firstOrNull { it.folderId == folderId && it.title == title }
+                if (dup != null) {
+                    val have = repo.pageFiles(dup.id).map { it.name.lowercase() }.toSet()
+                    if (have == sorted.map { it.name.lowercase() }.toSet()) { existing++; return }
+                }
+                val now = System.currentTimeMillis()
+                val docId = dao.insertDoc(
+                    DocumentEntity(title = title, folderId = folderId, pageCount = sorted.size, sizeBytes = 0, createdAt = now, modifiedAt = now)
+                )
+                val dir = repo.docDir(docId)
+                dir.mkdirs(); made.add(dir)
+                val ents = ArrayList<PageEntity>()
+                sorted.forEachIndexed { k, f ->
+                    val noteSrc = File(noteDir, f.nameWithoutExtension + ".txt")
+                    val note = if (noteSrc.exists()) noteSrc.readText() else ""
+                    val placed = repo.placePage(dir, f.nameWithoutExtension, f, k)
+                    if (note.isNotBlank()) { val nf = repo.noteFile(docId, placed.name); nf.parentFile?.mkdirs(); nf.writeText(note); nNote++ }
+                    ents.add(PageEntity(docId = docId, idx = k + 1, fileName = placed.name, note = note, createdAt = now, modifiedAt = now))
+                }
+                dao.insertPages(ents)
+                val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                dao.updateDoc(DocumentEntity(docId, title, folderId, sorted.size, size, now, null, now))
+                nDocs++; nPages += sorted.size
+            }
+
+            for ((i, dd) in docDirs.withIndex()) {
+                progress("Mengimpor dokumen ${i + 1}/${docDirs.size}…")
+                val folderId = ensure(rel(dd).substringBeforeLast('/', ""))
+                importDoc(dd, dd.name, folderId, imagesIn(dd), File(dd, PageNames.NOTE_DIR))
+            }
+            if (rootImages.isNotEmpty()) importDoc(tmp, "Import", null, rootImages, File(tmp, PageNames.NOTE_DIR))
+            if (docDirs.isEmpty() && rootImages.isEmpty()) empty++
+        }
+        made.clear()
+        return ImportResult(nFolders, nDocs, nPages, nNote, 0, 0, 0, 0, empty, existing, -2)
     }
 
     /** Hitung SHA-256 tiap berkas hasil ekstraksi dan cocokkan dengan backup.json. Gagal = ZIP rusak. */
@@ -403,6 +486,7 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
             val f = target(root, e.name) ?: continue
             f.parentFile?.mkdirs()
             f.outputStream().use { z.copyTo(it) }
+            if (e.time > 0) f.setLastModified(e.time)
             if (++count % 50 == 0) progress("Membaca arsip… $count berkas")
         }
     }

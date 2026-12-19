@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import java.io.File
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -99,9 +100,20 @@ fun App(
     val pickId by vm.coverPickId.collectAsState()
     val pickDoc = st.allDocs.find { it.id == pickId }
     val glass by vm.glass.collectAsState()
+    val migrating by vm.migrating.collectAsState()
     CompositionLocalProvider(LocalGlass provides glass) {
     Box(Modifier.fillMaxSize()) {
-        if (vm.scan.active) {
+        if (migrating) {
+            Column(
+                Modifier.fillMaxSize().background(Color.White).clickable(enabled = false) {},
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator(color = Teal)
+                Spacer(Modifier.height(16.dp))
+                Text("Merapikan berkas (nama asli, catatan, thumbnail)…", color = Color.Gray, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 32.dp))
+            }
+        } else if (vm.scan.active) {
             ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
         } else if (pickDoc != null) {
             // mode "Ganti thumbnail": ketuk halaman = jadi thumbnail dokumen
@@ -350,9 +362,10 @@ fun HomeScreen(
                         grid = grid,
                         thumb = {
                             Box(Modifier.fillMaxSize()) {
+                                // thumbnail dibuat sendiri saat pertama diperlukan (disimpan di cache), bukan bagian data
+                                val coverFile by produceState<File?>(null, d.id, d.modifiedAt) { value = vm.repo.cover(d.id) }
                                 AsyncImage(
-                                    // modifiedAt ikut jadi kunci cache: thumbnail yang diganti (nama berkas sama) langsung tampil baru
-                                    model = ImageRequest.Builder(ctx).data(vm.repo.cover(d.id)).setParameter("v", d.modifiedAt).build(),
+                                    model = ImageRequest.Builder(ctx).data(coverFile).setParameter("v", coverFile?.lastModified() ?: 0L).build(),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
@@ -672,7 +685,7 @@ fun DocGridScreen(
 ) {
     val pages = remember(doc.id, doc.pageCount, doc.modifiedAt) { vm.repo.pageFiles(doc.id) }
     val meta by produceState(emptyList<PageEntity>(), doc.id, doc.modifiedAt) { value = vm.repo.pagesOf(doc.id) }
-    val byIdx = remember(meta) { meta.associateBy { it.idx } }
+    val byName = remember(meta) { meta.associateBy { it.fileName } }
     // urutan sementara saat diseret; ditandai modifiedAt dokumen sehingga otomatis tidak berlaku setelah tersimpan
     val gridState = rememberLazyGridState()
     val drag = remember { GridDragState() }
@@ -681,6 +694,21 @@ fun DocGridScreen(
     val order = ov?.takeIf { it.first == doc.modifiedAt }?.second ?: pages.indices.toList()
     val ctxG = androidx.compose.ui.platform.LocalContext.current
     val stamps = remember(pages) { pages.map { it.lastModified() } }
+    // pencarian di dalam dokumen: halaman yang cocok (judul / catatan / teks OCR) diberi bingkai oranye.
+    // Awalnya terisi dari kata yang tadi dicari di daftar.
+    var q by remember(doc.id) { mutableStateOf(vm.query.value) }
+    var searchOpen by remember(doc.id) { mutableStateOf(vm.query.value.isNotBlank()) }
+    fun pageHit(f: File, e: PageEntity?): Boolean {
+        val t = q.trim()
+        if (t.isEmpty()) return false
+        return f.nameWithoutExtension.contains(t, true) || e?.note?.contains(t, true) == true || e?.ocr?.contains(t, true) == true
+    }
+    LaunchedEffect(q, meta) {
+        if (q.isNotBlank()) {
+            val first = order.indexOfFirst { pageHit(pages[it], byName[pages[it].name]) }
+            if (first >= 0) runCatching { gridState.animateScrollToItem(first) }
+        }
+    }
     Scaffold { pad ->
       Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -711,13 +739,14 @@ fun DocGridScreen(
                     ImageRequest.Builder(ctxG).data(f).setParameter("v", stamp)
                         .memoryCacheKey("pg|${f.path}|$stamp").crossfade(false).build()
                 }
-                val e = byIdx[old + 1]
+                val e = byName[f.name]
+                val pageTitle = f.nameWithoutExtension
                 val ts = e?.createdAt?.takeIf { it > 0 } ?: doc.createdAt
                 val glass = LocalGlass.current
                 val dens = LocalDensity.current
                 var topPx by remember { mutableIntStateOf(0) }
                 var botPx by remember { mutableIntStateOf(0) }
-                val hasTitle = !e?.title.isNullOrBlank()
+                val hasTitle = !PageNames.isAuto(pageTitle)
                 val canBlur = glass.blurDp > 0 && android.os.Build.VERSION.SDK_INT >= 31
                 val shadowStyle = LocalTextStyle.current.copy(shadow = glass.textShadow)
                 BoxWithConstraints(
@@ -757,7 +786,7 @@ fun DocGridScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            e?.title.orEmpty(), color = Color.White, fontSize = 16.sp, lineHeight = 19.sp,
+                            pageTitle, color = Color.White, fontSize = 16.sp, lineHeight = 19.sp,
                             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             style = shadowStyle
                         )
@@ -783,6 +812,8 @@ fun DocGridScreen(
                     if (!e?.note.isNullOrBlank()) NoteBadge(
                         Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = with(dens) { botPx.toDp() } + 4.dp)
                     )
+                    // hasil pencarian -> bingkai oranye
+                    if (pageHit(f, e)) Box(Modifier.fillMaxSize().border(4.dp, Color(0xFFF26B1D)))
                 }
             }
         }
@@ -796,7 +827,31 @@ fun DocGridScreen(
             )
             if (pickCover) TextButton(onClick = onAuto, contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text("OTOMATIS", color = Color.White, fontSize = 13.sp)
-            } else BarBtn(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF", tint = Teal) }
+            } else {
+                BarBtn(onClick = { if (searchOpen) { searchOpen = false; q = "" } else searchOpen = true }) {
+                    Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, "Cari", tint = Teal)
+                }
+                BarBtn(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF", tint = Teal) }
+            }
+        }
+        if (searchOpen && !pickCover) {
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            Surface(
+                shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 64.dp).fillMaxWidth()
+            ) {
+                TextField(
+                    value = q, onValueChange = { q = it }, singleLine = true,
+                    placeholder = { Text("Cari di halaman (judul, catatan, teks OCR)") },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                    )
+                )
+            }
         }
       }
     }
@@ -869,8 +924,9 @@ fun TrashScreen(vm: MainVM) {
                 items(docs, key = { "td${it.id}" }) { d ->
                     TrashRow(
                         thumb = {
+                            val coverFile by produceState<File?>(null, d.id) { value = vm.repo.cover(d.id) }
                             AsyncImage(
-                                model = vm.repo.cover(d.id), contentDescription = null, contentScale = ContentScale.Crop,
+                                model = coverFile, contentDescription = null, contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
                             )
                         },

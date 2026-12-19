@@ -51,12 +51,17 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
     val pager = rememberPagerState(initialPage = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) { pages.size }
     val meta by produceState(emptyList<PageEntity>(), doc.id, doc.modifiedAt) { value = vm.repo.pagesOf(doc.id) }
     val pageNo = pager.currentPage
-    val cur = meta.firstOrNull { it.idx == pageNo + 1 }
+    val curFile = pages.getOrNull(pageNo)
+    val cur = meta.firstOrNull { it.fileName == curFile?.name }
+    // judul halaman = nama berkas (nama otomatis "Halaman N" tidak ditampilkan sebagai judul)
+    val curTitle = curFile?.nameWithoutExtension?.takeIf { !PageNames.isAuto(it) }.orEmpty()
 
     var mode by remember { mutableStateOf(ViewerMode.VIEW) }
     var editIdx by remember { mutableIntStateOf(0) }
     var noteText by remember { mutableStateOf("") }
     var askDelete by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
 
     // OCR offline (ML Kit, model Latin: Inggris + Indonesia). Penutupan recognizer ikut siklus layar.
     val ctx = LocalContext.current
@@ -98,7 +103,6 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
             bottomBar = {
                 if (mode == ViewerMode.VIEW) Box(Modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
                     FloatingBar {
-                        BarBtn(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali", tint = Teal) }
                         BarBtn(onClick = { askDelete = true }) { PathIcon(Ico.DELETE, tint = Teal, size = 22.dp) }
                         BarBtn(onClick = { editIdx = pageNo; mode = ViewerMode.RECROP }) { PathIcon(Ico.CROP, tint = Teal, size = 22.dp) }
                         BarBtn(onClick = { editIdx = pageNo; mode = ViewerMode.MARKUP }) { PathIcon(Ico.EDIT, tint = Teal, size = 22.dp) }
@@ -106,6 +110,9 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
                             PathIcon(Ico.NOTE, tint = if (!cur?.note.isNullOrBlank()) NoteRed else Teal, size = 22.dp)
                         }
                         BarBtn(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF", tint = Teal) }
+                        BarBtn(onClick = { renameText = curFile?.nameWithoutExtension.orEmpty(); renaming = true }) {
+                            PathIcon(Ico.RENAME, tint = Teal, size = 22.dp)
+                        }
                     }
                 }
             }
@@ -115,13 +122,13 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
                     HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = mode == ViewerMode.VIEW) { i ->
                         ZoomablePage(pages.getOrNull(i), Modifier.fillMaxSize())
                     }
-                    if (mode == ViewerMode.VIEW && cur != null && (cur.title.isNotBlank() || cur.note.isNotBlank())) Surface(
+                    if (mode == ViewerMode.VIEW && (curTitle.isNotBlank() || !cur?.note.isNullOrBlank())) Surface(
                         Modifier.align(Alignment.TopCenter).padding(12.dp),
                         color = Color(0x99000000), shape = RoundedCornerShape(12.dp)
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            if (cur.title.isNotBlank()) Text(cur.title, color = Color.White, fontSize = 16.sp)
-                            if (cur.note.isNotBlank()) Text(cur.note, color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 4)
+                            if (curTitle.isNotBlank()) Text(curTitle, color = Color.White, fontSize = 16.sp)
+                            if (!cur?.note.isNullOrBlank()) Text(cur?.note.orEmpty(), color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 4)
                         }
                     }
                     Surface(
@@ -138,6 +145,21 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
             }
         }
     }
+
+    if (renaming) AlertDialog(
+        onDismissRequest = { renaming = false },
+        title = { Text("Ganti nama halaman") },
+        text = {
+            OutlinedTextField(
+                value = renameText, onValueChange = { renameText = it }, singleLine = true,
+                label = { Text("Nama") }, modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { renaming = false; vm.savePageTitle(doc, pageNo, renameText.trim()) }) { Text("Simpan") }
+        },
+        dismissButton = { TextButton(onClick = { renaming = false }) { Text("Batal") } }
+    )
 
     if (askDelete) AlertDialog(
         onDismissRequest = { askDelete = false },

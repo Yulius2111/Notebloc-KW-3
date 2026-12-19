@@ -68,7 +68,14 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val trashDocs: StateFlow<List<DocumentEntity>> =
         repo.trashedDocs.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** true selama berkas lama dirapikan ke tata letak baru (sekali saja, saat pertama membuka versi ini). */
+    val migrating = MutableStateFlow(true)
+
     init {
+        viewModelScope.launch {
+            runCatching { repo.migrateLayout() }
+            migrating.value = false
+        }
         // Hapus permanen isi Tempat sampah yang sudah lewat 30 hari
         viewModelScope.launch { runCatching { repo.purgeExpired() } }
         // Ekspor sebelumnya terhenti di tengah jalan? Beri tahu.
@@ -224,6 +231,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             if (repo.deletePage(d, idx)) { openPage.value = null; openDocId.value = null }
         }
     }
+    fun savePageTitle(d: DocumentEntity, idx: Int, title: String) { viewModelScope.launch { repo.savePageTitle(d, idx, title) } }
     fun saveNote(d: DocumentEntity, idx: Int, note: String) { viewModelScope.launch { repo.saveNote(d, idx, note) } }
     fun replacePage(d: DocumentEntity, idx: Int, bmp: android.graphics.Bitmap, done: () -> Unit = {}) {
         viewModelScope.launch { repo.replacePage(d, idx, bmp); done() }

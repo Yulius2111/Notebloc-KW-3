@@ -51,7 +51,9 @@ data class PageEntity(
     val height: Int = 0,
     val createdAt: Long = 0,
     val modifiedAt: Long = 0,
-    val srcId: Long? = null
+    val srcId: Long? = null,
+    /** Nama berkas gambar halaman (dengan ekstensi) di docs/<id>/. Kunci penghubung ke berkas; judul halaman = nama berkas. */
+    @ColumnInfo(defaultValue = "''") val fileName: String = ""
 )
 
 @Dao
@@ -80,6 +82,7 @@ interface AppDao {
     @Query("UPDATE documents SET sortPos = :p WHERE id = :id") suspend fun setDocPos(id: Long, p: Int)
     @Query("DELETE FROM pages WHERE docId IN (:ids)") suspend fun deletePages(ids: List<Long>)
     @Query("DELETE FROM pages WHERE docId = :id AND idx = :idx") suspend fun deletePage(id: Long, idx: Int)
+    @Query("DELETE FROM pages WHERE docId = :id AND fileName = :name") suspend fun deletePageByName(id: Long, name: String)
 
     @Insert suspend fun insertFolder(f: FolderEntity): Long
     @Insert suspend fun insertDoc(d: DocumentEntity): Long
@@ -120,7 +123,13 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 4, exportSchema = false)
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE pages ADD COLUMN fileName TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 5, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -128,7 +137,7 @@ abstract class AppDb : RoomDatabase() {
         @Volatile private var inst: AppDb? = null
         fun get(c: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(c.applicationContext, AppDb::class.java, "notebloc.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { inst = it }
         }
     }
