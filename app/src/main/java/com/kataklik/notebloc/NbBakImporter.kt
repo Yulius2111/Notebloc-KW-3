@@ -98,7 +98,7 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                             c.l("i_page_id"), c.s("c_storage_path"), c.l("i_date_create"), c.l("i_date_modify"),
                             c.l("i_page_index"), c.l("i_document_id"), c.s("c_original_file_name"),
                             c.l("i_result_image_width").toInt(), c.l("i_result_image_height").toInt(),
-                            c.s("c_ocr"), c.s("c_note"), c.s("c_title"),
+                            c.s("c_ocr"), c.noteText(), c.s("c_title"),
                             c.l("i_jpg_quality").toInt().let { if (it <= 0) 80 else it },
                             c.l("i_date_trash"), c.sn("c_markup")
                         )
@@ -527,6 +527,22 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
     }
 
     private fun Cursor.s(c: String): String = sn(c) ?: ""
+
+    /** Semua teks catatan halaman: c_note, ditambah kolom teks lain yang namanya memuat "note"/"memo" (bila ada). Semuanya masuk ke tombol Note. */
+    private fun Cursor.noteText(): String {
+        val out = ArrayList<String>()
+        val main = s("c_note")
+        if (main.isNotBlank()) out.add(main)
+        for (name in columnNames) {
+            val n = name.lowercase()
+            if (name == "c_note" || !(n.contains("note") || n.contains("memo"))) continue
+            val i = getColumnIndex(name)
+            if (i < 0 || isNull(i) || getType(i) != Cursor.FIELD_TYPE_STRING) continue
+            val t = getString(i)
+            if (!t.isNullOrBlank() && t !in out) out.add(t)
+        }
+        return out.joinToString("\n\n")
+    }
 
     private fun Cursor.sn(c: String): String? {
         val i = getColumnIndex(c)

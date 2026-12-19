@@ -60,6 +60,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     /** Pesan jika ekspor terakhir terhenti (aplikasi tertutup paksa / mati); ditutup dengan tombol ✕. */
     val exportAlert = MutableStateFlow<String?>(null)
 
+    val noteDocIds: StateFlow<Set<Long>> =
+        repo.noteDocs.map { it.toSet() }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
     val trashFolders: StateFlow<List<FolderEntity>> =
         repo.trashedFolders.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val trashDocs: StateFlow<List<DocumentEntity>> =

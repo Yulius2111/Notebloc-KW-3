@@ -115,26 +115,40 @@ fun FormatDialog(
 
                 Spacer(Modifier.height(8.dp))
 
-                // ---------- info langsung ----------
+                // ---------- info langsung: kiri = asli, tengah = dimensi, kanan = hasil (di bawah gambar, teks kecil) ----------
                 val r = result
-                Column(Modifier.fillMaxWidth().background(Color(0xFF1E1E1E), RoundedCornerShape(10.dp)).padding(10.dp)) {
-                    if (orig != null) Text("${orig.width} × ${orig.height} px", color = Color(0xFFBBBBBB), fontSize = 12.sp)
-                    if (r != null) {
-                        Text("Ukuran: ${fmtBytes(r.bytes)}", color = Color.White, fontSize = 16.sp)
-                        val base = baseline
-                        if (base != null && base > 0) {
-                            val d = (r.bytes - base) * 100.0 / base
-                            val txt = when {
-                                abs(d) < 0.5 -> "sama dengan JPG ${OutFormat.JPG.defaultQuality} (bawaan)"
-                                d < 0 -> String.format(Locale.US, "%.0f%% lebih kecil dari JPG %d (bawaan: %s)", -d, OutFormat.JPG.defaultQuality, fmtBytes(base))
-                                else -> String.format(Locale.US, "%.0f%% lebih besar dari JPG %d (bawaan: %s)", d, OutFormat.JPG.defaultQuality, fmtBytes(base))
+                val lbl = if (fmt.lossy) "${fmt.label} $q" else fmt.label
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF1E1E1E), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                        Text("Asli", color = Color(0xFF9E9E9E), fontSize = 10.sp)
+                        Text(baseline?.let { fmtBytes(it) } ?: "…", color = Color.White, fontSize = 12.sp)
+                    }
+                    Text(
+                        if (orig != null) "${orig.width}×${orig.height}" else "", color = Color(0xFFBBBBBB), fontSize = 11.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f)
+                    )
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                        Text(lbl, color = Color(0xFF9E9E9E), fontSize = 10.sp)
+                        if (r != null) {
+                            Text(fmtBytes(r.bytes), color = Color.White, fontSize = 12.sp)
+                            val base = baseline
+                            if (base != null && base > 0) {
+                                val d = (r.bytes - base) * 100.0 / base
+                                val txt = when {
+                                    abs(d) < 0.5 -> "sama"
+                                    d < 0 -> String.format(Locale.US, "%.0f%% lebih kecil", -d)
+                                    else -> String.format(Locale.US, "%.0f%% lebih besar", d)
+                                }
+                                Text(txt, color = if (d <= 0) Color(0xFF81C784) else Color(0xFFFFB74D), fontSize = 10.sp)
                             }
-                            Text(txt, color = if (d <= 0) Color(0xFF81C784) else Color(0xFFFFB74D), fontSize = 12.sp)
-                        }
-                    } else Text("Menghitung ukuran…", color = Color(0xFFBBBBBB), fontSize = 14.sp)
+                        } else Text("…", color = Color(0xFFBBBBBB), fontSize = 12.sp)
+                    }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // ---------- pilih format ----------
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -259,14 +273,6 @@ private fun CompareView(a: ImageBitmap, b: ImageBitmap?, labelA: String, labelB:
                     contentAlignment = Alignment.Center
                 ) { Text("‹ ›", color = Color.White, fontSize = 14.sp) }
             }
-            Text(
-                labelA, color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color(0x99000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-            Text(
-                labelB, color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0x99000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
-            )
         }
     }
 }

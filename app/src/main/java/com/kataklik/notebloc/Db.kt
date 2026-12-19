@@ -73,6 +73,7 @@ interface AppDao {
     @Query("SELECT * FROM folders WHERE srcId IS NOT NULL AND deletedAt IS NULL") suspend fun importedFolders(): List<FolderEntity>
     @Query("SELECT * FROM documents WHERE srcId IS NOT NULL AND deletedAt IS NULL") suspend fun importedDocs(): List<DocumentEntity>
     @Query("SELECT * FROM pages WHERE docId = :id ORDER BY idx") suspend fun pagesOf(id: Long): List<PageEntity>
+    @Query("SELECT DISTINCT docId FROM pages WHERE note != ''") fun docsWithNotes(): Flow<List<Long>>
     @Insert suspend fun insertPages(p: List<PageEntity>)
     @Update suspend fun updatePages(p: List<PageEntity>)
     @Query("UPDATE folders SET sortPos = :p WHERE id = :id") suspend fun setFolderPos(id: Long, p: Int)

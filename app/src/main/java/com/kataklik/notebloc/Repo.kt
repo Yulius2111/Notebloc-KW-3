@@ -25,6 +25,8 @@ class Repo(private val ctx: Context) {
     private val dao = AppDb.get(ctx).dao()
     val folders = dao.folders()
     val docs = dao.documents()
+    /** id dokumen yang minimal satu halamannya punya catatan. */
+    val noteDocs = dao.docsWithNotes()
 
     fun docDir(id: Long) = File(ctx.filesDir, "docs/$id")
     fun firstPage(id: Long) = File(docDir(id), "p001.jpg")

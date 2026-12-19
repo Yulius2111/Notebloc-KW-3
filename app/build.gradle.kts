@@ -13,9 +13,9 @@ android {
         applicationId = "com.kataklik.notebloc"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "15"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 18
+        versionName = "18"
+        ndk { abiFilters += listOf("arm64-v8a") }   // hanya 64-bit ARM: APK kecil
     }
 
     // Kunci tetap di repo (keystore/debug.keystore). JANGAN diganti/dibuat ulang:
@@ -61,4 +61,8 @@ dependencies {
     implementation("org.opencv:opencv:4.9.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // OCR offline (model Latin ter-bundle: Inggris + Indonesia), BUKAN versi Google Play Services
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 }

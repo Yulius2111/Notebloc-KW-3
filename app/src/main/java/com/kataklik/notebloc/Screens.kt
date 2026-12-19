@@ -191,6 +191,7 @@ fun HomeScreen(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val sel by vm.selected.collectAsState()
     val selecting = sel.isNotEmpty()
+    val noteIds by vm.noteDocIds.collectAsState()
     val tFolders by vm.trashFolders.collectAsState()
     val tDocs by vm.trashDocs.collectAsState()
     val trashN = trashTop(tFolders, tDocs).let { it.first.size + it.second.size }
@@ -359,13 +360,14 @@ fun HomeScreen(
             }
         }
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
             if (st.folders.isEmpty() && st.docs.isEmpty()) Text(
                 if (query.isBlank()) "Belum ada isi.\nKamera: foto & scan.\nGaleri: pilih banyak foto sekaligus (bulk)." else "Tidak ditemukan.",
                 Modifier.align(Alignment.Center), color = Color.Gray, textAlign = TextAlign.Center
             )
             LazyVerticalGrid(
                 columns = GridCells.Fixed(if (grid) 2 else 1), state = gridState,
+                contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding()),
                 modifier = Modifier.fillMaxSize().gridReorder(
                     grid = gridState, drag = drag, scope = scope, enabled = query.isBlank(),
                     canSwap = { a, b -> (a as String).first() == (b as String).first() },
@@ -406,13 +408,16 @@ fun HomeScreen(
                         modifier = Modifier.dragItem("d${d.id}", gridState, drag),
                         grid = grid,
                         thumb = {
-                            AsyncImage(
-                                // modifiedAt ikut jadi kunci cache: thumbnail yang diganti (nama berkas sama) langsung tampil baru
-                                model = ImageRequest.Builder(ctx).data(vm.repo.cover(d.id)).setParameter("v", d.modifiedAt).build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
-                            )
+                            Box(Modifier.fillMaxSize()) {
+                                AsyncImage(
+                                    // modifiedAt ikut jadi kunci cache: thumbnail yang diganti (nama berkas sama) langsung tampil baru
+                                    model = ImageRequest.Builder(ctx).data(vm.repo.cover(d.id)).setParameter("v", d.modifiedAt).build(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
+                                )
+                                if (d.id in noteIds) NoteBadge(Modifier.align(Alignment.BottomStart).padding(3.dp))
+                            }
                         },
                         title = d.title,
                         lines = listOf("Dibuat: ${dateFmt.format(d.createdAt)}", "${d.pageCount} Hal, ${fmtSize(d.sizeBytes)}"),
@@ -659,7 +664,7 @@ fun DocGridScreen(
     onReorder: (List<Int>) -> Unit = {}
 ) {
     val pages = remember(doc.id, doc.pageCount, doc.modifiedAt) { vm.repo.pageFiles(doc.id) }
-    val meta by produceState(emptyList<PageEntity>(), doc.id) { value = vm.repo.pagesOf(doc.id) }
+    val meta by produceState(emptyList<PageEntity>(), doc.id, doc.modifiedAt) { value = vm.repo.pagesOf(doc.id) }
     val byIdx = remember(meta) { meta.associateBy { it.idx } }
     // urutan sementara saat diseret; ditandai modifiedAt dokumen sehingga otomatis tidak berlaku setelah tersimpan
     val gridState = rememberLazyGridState()
@@ -667,6 +672,8 @@ fun DocGridScreen(
     val scope = rememberCoroutineScope()
     var ov by remember { mutableStateOf<Pair<Long, List<Int>>?>(null) }
     val order = ov?.takeIf { it.first == doc.modifiedAt }?.second ?: pages.indices.toList()
+    val ctxG = androidx.compose.ui.platform.LocalContext.current
+    val stamps = remember(pages) { pages.map { it.lastModified() } }
     Scaffold(topBar = {
         TopAppBar(
             modifier = Modifier.glassEdge(false),
@@ -684,7 +691,7 @@ fun DocGridScreen(
     }) { pad ->
         LazyVerticalGrid(
             columns = GridCells.Fixed(2), state = gridState,
-            modifier = Modifier.padding(pad).fillMaxSize().gridReorder(
+            modifier = Modifier.fillMaxSize().gridReorder(
                 grid = gridState, drag = drag, scope = scope, enabled = !pickCover,
                 canSwap = { _, _ -> true },
                 onSwap = { a, b ->
@@ -696,11 +703,20 @@ fun DocGridScreen(
                     if (o != null && o.first == doc.modifiedAt && o.second != pages.indices.toList()) onReorder(o.second)
                 }
             ),
-            contentPadding = PaddingValues(4.dp),
+            contentPadding = PaddingValues(
+                start = 4.dp, end = 4.dp,
+                top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 4.dp
+            ),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             itemsIndexed(order, key = { _, old -> "p$old" }) { pos, old ->
                 val f = pages[old]
+                // File sama-path-nya setelah di-rename -> kunci cache wajib memuat cap waktu berkas, kalau tidak gambar lama menempel
+                val stamp = stamps.getOrElse(old) { 0L }
+                val pageReq = remember(f.path, stamp) {
+                    ImageRequest.Builder(ctxG).data(f).setParameter("v", stamp)
+                        .memoryCacheKey("pg|${f.path}|$stamp").crossfade(false).build()
+                }
                 val e = byIdx[old + 1]
                 val ts = e?.createdAt?.takeIf { it > 0 } ?: doc.createdAt
                 val glass = LocalGlass.current
@@ -717,7 +733,7 @@ fun DocGridScreen(
                     val cw = maxWidth
                     val chh = maxHeight
                     AsyncImage(
-                        model = f, contentDescription = null,
+                        model = pageReq, contentDescription = null,
                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                     )
                     // kaca buram: salinan gambar yang diburamkan hanya di area strip (Android 12+)
@@ -725,7 +741,7 @@ fun DocGridScreen(
                         Modifier.align(Alignment.TopCenter).fillMaxWidth().height(with(dens) { topPx.toDp() }).clipToBounds()
                     ) {
                         AsyncImage(
-                            model = f, contentDescription = null, contentScale = ContentScale.Crop,
+                            model = pageReq, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.requiredSize(cw, chh).align(Alignment.TopStart)
                                 .blur(glass.blurDp.dp, BlurredEdgeTreatment.Rectangle)
                         )
@@ -734,7 +750,7 @@ fun DocGridScreen(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(dens) { botPx.toDp() }).clipToBounds()
                     ) {
                         AsyncImage(
-                            model = f, contentDescription = null, contentScale = ContentScale.Crop,
+                            model = pageReq, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.requiredSize(cw, chh).align(Alignment.BottomStart)
                                 .blur(glass.blurDp.dp, BlurredEdgeTreatment.Rectangle)
                         )
@@ -766,9 +782,13 @@ fun DocGridScreen(
                         Text(
                             "${pageDateFmt.format(ts)}, ${fmtSize(f.length())}", color = Color.White,
                             fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                            style = shadowStyle
+                            style = shadowStyle, modifier = Modifier.weight(1f, fill = false)
                         )
                     }
+                    // halaman punya catatan -> ikon note merah (seperti Notebloc asli), di kiri bawah di atas strip info
+                    if (!e?.note.isNullOrBlank()) NoteBadge(
+                        Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = with(dens) { botPx.toDp() } + 4.dp)
+                    )
                 }
             }
         }
@@ -920,4 +940,13 @@ private fun SelectionBar(
             }
         }
     }
+}
+
+/** Lencana catatan: kotak putih tipis dengan ikon note merah (penanda "ada isinya"). */
+@Composable
+fun NoteBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(28.dp).background(Color(0xF2FFFFFF), RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center
+    ) { PathIcon(Ico.NOTE, tint = NoteRed, size = 22.dp) }
 }

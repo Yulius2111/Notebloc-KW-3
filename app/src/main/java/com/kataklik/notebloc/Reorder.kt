@@ -68,7 +68,7 @@ fun Modifier.gridReorder(
     val dropped by rememberUpdatedState(onDrop)
     return this.pointerInput(enabled) {
         if (!enabled) return@pointerInput
-        val edge = 80.dp.toPx()
+        val edge = 64.dp.toPx()
         fun hit(p: Offset, skip: Any?): LazyGridItemInfo? = grid.layoutInfo.visibleItemsInfo.firstOrNull {
             it.key != skip && p.x >= it.offset.x && p.x < it.offset.x + it.size.width &&
                 p.y >= it.offset.y && p.y < it.offset.y + it.size.height
@@ -100,13 +100,19 @@ fun Modifier.gridReorder(
             drag.grab = down.position - Offset(item.offset.x.toFloat(), item.offset.y.toFloat())
             drag.finger = down.position
             drag.key = item.key
+            val start = down.position
+            var moved = false
             val ticker = scope.launch {
                 while (true) {
-                    val h = grid.layoutInfo.viewportSize.height
+                    val li = grid.layoutInfo
+                    val top = li.beforeContentPadding.toFloat()
+                    val bottom = (li.viewportSize.height - li.afterContentPadding).toFloat()
                     val y = drag.finger.y
-                    val dy = when {
-                        y < edge -> -(edge - y) / edge * 30f
-                        y > h - edge -> (y - (h - edge)) / edge * 30f
+                    // gulir otomatis baru aktif setelah jari benar-benar menyeret (bukan sekadar menahan di dekat tepi)
+                    if (!moved && (drag.finger - start).getDistance() > viewConfiguration.touchSlop * 2) moved = true
+                    val dy = if (!moved) 0f else when {
+                        y < top + edge -> -((top + edge - y) / edge).coerceAtMost(1f) * 30f
+                        y > bottom - edge -> ((y - (bottom - edge)) / edge).coerceAtMost(1f) * 30f
                         else -> 0f
                     }
                     if (dy != 0f) grid.scrollBy(dy)

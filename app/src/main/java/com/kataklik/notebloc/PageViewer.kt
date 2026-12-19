@@ -58,6 +58,29 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
     var noteText by remember { mutableStateOf("") }
     var askDelete by remember { mutableStateOf(false) }
 
+    // OCR offline (ML Kit, model Latin: Inggris + Indonesia). Penutupan recognizer ikut siklus layar.
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ocr = remember { OcrHelper() }
+    DisposableEffect(Unit) { onDispose { ocr.close() } }
+    var ocrBusy by remember { mutableStateOf(false) }
+
+    fun runOcr() {
+        val f = pages.getOrNull(editIdx) ?: return
+        if (ocrBusy) return
+        ocrBusy = true
+        scope.launch {
+            val r = ocr.recognize(ctx, f)
+            ocrBusy = false
+            r.onSuccess { t ->
+                if (t.isBlank()) android.widget.Toast.makeText(ctx, "Tidak ada teks terdeteksi", android.widget.Toast.LENGTH_SHORT).show()
+                else noteText = if (noteText.isBlank()) t else noteText.trimEnd() + "\n\n" + t
+            }.onFailure {
+                android.widget.Toast.makeText(ctx, "OCR gagal: ${it.message ?: "tidak diketahui"}", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun closeNote() {
         vm.saveNote(doc, editIdx, noteText)
         mode = ViewerMode.VIEW
@@ -89,17 +112,15 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
                     onDelete = { askDelete = true },
                     onRecrop = { editIdx = pageNo; mode = ViewerMode.RECROP },
                     onMarkup = { editIdx = pageNo; mode = ViewerMode.MARKUP },
-                    onNote = { editIdx = pageNo; noteText = cur?.note.orEmpty(); mode = ViewerMode.NOTE }
+                    onNote = { editIdx = pageNo; noteText = cur?.note.orEmpty(); mode = ViewerMode.NOTE },
+                    hasNote = !cur?.note.isNullOrBlank()
                 )
             }
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize().background(Color.Black)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = mode == ViewerMode.VIEW) { i ->
-                        AsyncImage(
-                            model = pages.getOrNull(i), contentDescription = null,
-                            contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()
-                        )
+                        ZoomablePage(pages.getOrNull(i), Modifier.fillMaxSize())
                     }
                     if (mode == ViewerMode.VIEW && cur != null && (cur.title.isNotBlank() || cur.note.isNotBlank())) Surface(
                         Modifier.align(Alignment.TopCenter).padding(12.dp),
@@ -120,7 +141,7 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
                         )
                     }
                 }
-                if (mode == ViewerMode.NOTE) NotePanel(noteText, { noteText = it }, onDone = { closeNote() })
+                if (mode == ViewerMode.NOTE) NotePanel(noteText, { noteText = it }, ocrBusy = ocrBusy, onOcr = { runOcr() }, onDone = { closeNote() })
             }
         }
     }
@@ -142,7 +163,7 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
 }
 
 @Composable
-private fun PageToolBar(onDelete: () -> Unit, onRecrop: () -> Unit, onMarkup: () -> Unit, onNote: () -> Unit) {
+private fun PageToolBar(onDelete: () -> Unit, onRecrop: () -> Unit, onMarkup: () -> Unit, onNote: () -> Unit, hasNote: Boolean) {
     Row(
         Modifier.fillMaxWidth().background(LocalGlass.current.color).glassEdge(true).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -150,25 +171,25 @@ private fun PageToolBar(onDelete: () -> Unit, onRecrop: () -> Unit, onMarkup: ()
         ToolItem(Ico.DELETE, "Hapus", Modifier.weight(1f), onDelete)
         ToolItem(Ico.CROP, "Crop ulang", Modifier.weight(1f), onRecrop)
         ToolItem(Ico.EDIT, "Markup", Modifier.weight(1f), onMarkup)
-        ToolItem(Ico.NOTE, "Note", Modifier.weight(1f), onNote)
+        ToolItem(Ico.NOTE, "Note", Modifier.weight(1f), onNote, tint = if (hasNote) NoteRed else Color.White)
     }
 }
 
 @Composable
-private fun ToolItem(icon: String, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun ToolItem(icon: String, label: String, modifier: Modifier, onClick: () -> Unit, tint: Color = Color.White) {
     Column(
         modifier.clickable(onClick = onClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        PathIcon(icon)
+        PathIcon(icon, tint = tint)
         Spacer(Modifier.height(2.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, maxLines = 1)
+        Text(label, color = tint, fontSize = 12.sp, maxLines = 1)
     }
 }
 
 /** Panel catatan seperti Notebloc: bilah merah (Note / Copy / Share / Done) + area teks putih. */
 @Composable
-private fun NotePanel(text: String, onText: (String) -> Unit, onDone: () -> Unit) {
+private fun NotePanel(text: String, onText: (String) -> Unit, ocrBusy: Boolean, onOcr: () -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
     val focus = remember { FocusRequester() }
@@ -180,6 +201,14 @@ private fun NotePanel(text: String, onText: (String) -> Unit, onDone: () -> Unit
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Note", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (ocrBusy) Column(
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                }
+                Text("OCR…", color = Color.White, fontSize = 13.sp)
+            } else NoteAction(Ico.OCR, "OCR", true, onOcr)
             NoteAction(Ico.COPY, "Copy", has) { clip.setText(AnnotatedString(text)) }
             NoteAction(Ico.SHARE, "Share", has) {
                 val i = Intent(Intent.ACTION_SEND).apply {
