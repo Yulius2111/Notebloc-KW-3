@@ -70,7 +70,7 @@ sealed interface Dlg {
 fun App(
     vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit,
     onShare: (DocumentEntity) -> Unit, onSavePdf: (DocumentEntity) -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit, onExport: () -> Unit
 ) {
     val openId by vm.openDocId.collectAsState()
     val st by vm.state.collectAsState()
@@ -85,7 +85,7 @@ fun App(
             BackHandler { vm.openDocId.value = null }
             ViewerScreen(vm, doc, onBack = { vm.openDocId.value = null }, onShare = { onShare(doc) }, onSavePdf = { onSavePdf(doc) })
         } else {
-            HomeScreen(vm, onScan, onGallery, onImport)
+            HomeScreen(vm, onScan, onGallery, onImport, onExport)
         }
         if (busy) Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -106,7 +106,7 @@ fun App(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: () -> Unit) {
+fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: () -> Unit, onExport: () -> Unit) {
     val st by vm.state.collectAsState()
     val grid by vm.grid.collectAsState()
     val query by vm.query.collectAsState()
@@ -137,11 +137,8 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
                 NavigationDrawerItem(
-                    label = { Text("Ekspor (ZIP) — segera") }, selected = false,
-                    onClick = {
-                        scope.launch { drawer.close() }
-                        android.widget.Toast.makeText(ctx, "Ekspor belum tersedia, fokus impor dulu", android.widget.Toast.LENGTH_SHORT).show()
-                    },
+                    label = { Text("Ekspor (ZIP)") }, selected = false,
+                    onClick = { scope.launch { drawer.close() }; onExport() },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
                 NavigationDrawerItem(

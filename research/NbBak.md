@@ -15,4 +15,8 @@ app.db (SQLite, user_version 7):
 Catatan sample: 3316 halaman di DB tapi hanya 13 gambar ada di tar (sisanya di Sampah / tidak ikut backup).
 Impor melewati item di Sampah dan halaman tanpa gambar, dan idempoten (srcId = id Notebloc).
 
-Rencana ekspor: ZIP dengan tata letak sama (app_data/app.db + folder halaman) agar bisa diimpor balik.
+
+## Format ekspor kita (BackupExporter.kt)
+backup_YYYY-MM-DD.zip -> folder_<nama>/folder_<sub>/dokumen_<judul>/<nama asli>.jpg
+dan dokumen_<judul>/thumbnail/{<nama>.jpg, <nama>.txt, meta.json}; backup.json di akar (folder: nama asli, warna, tanggal).
+Impor mengenali format ini lewat thumbnail/meta.json. Dokumen yang sama (folder+judul+tanggal buat) dilewati.

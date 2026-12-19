@@ -37,6 +37,16 @@ class MainActivity : ComponentActivity() {
         if (uri != null) vm.importBackup(uri)
     }
 
+    // Ekspor: satu ZIP, nama bawaan backup_TANGGAL.zip
+    private var exportName = "backup.zip"
+    private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.exportBackup(uri, exportName)
+    }
+    private fun startExport() {
+        exportName = "backup_" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) + ".zip"
+        exportLauncher.launch(exportName)
+    }
+
     private val savePdfLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val d = vm.pdfTarget
         if (uri != null && d != null) lifecycleScope.launch {
@@ -55,7 +65,8 @@ class MainActivity : ComponentActivity() {
                 App(
                     vm, onScan = ::takePhoto, onGallery = ::pickImages,
                     onShare = ::sharePdf, onSavePdf = ::savePdf,
-                    onImport = { importLauncher.launch(arrayOf("*/*")) }
+                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    onExport = ::startExport
                 )
             }
         }

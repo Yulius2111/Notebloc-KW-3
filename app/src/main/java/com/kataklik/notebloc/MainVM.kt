@@ -110,4 +110,21 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Ekspor semua folder & dokumen ke satu ZIP; hasil/galat muncul sebagai dialog. */
+    fun exportBackup(uri: Uri, name: String) {
+        viewModelScope.launch {
+            busy.value = true
+            busyText.value = "Memulai ekspor…"
+            try {
+                val r = repo.exportBackup(uri) { busyText.value = it }
+                importReport.value = r.report(name)
+            } catch (e: Throwable) {
+                importReport.value = "Ekspor gagal: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy.value = false
+                busyText.value = ""
+            }
+        }
+    }
 }

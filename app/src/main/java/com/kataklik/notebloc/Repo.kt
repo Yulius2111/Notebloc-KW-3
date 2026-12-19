@@ -29,6 +29,8 @@ class Repo(private val ctx: Context) {
     suspend fun pagesOf(id: Long): List<PageEntity> = dao.pagesOf(id)
     suspend fun importBackup(uri: Uri, progress: (String) -> Unit): ImportResult =
         NbBakImporter(ctx, AppDb.get(ctx), this).run(uri, progress)
+    suspend fun exportBackup(uri: Uri, progress: (String) -> Unit): ExportResult =
+        BackupExporter(ctx, this).run(uri, progress)
     fun pageFiles(id: Long): List<File> =
         docDir(id).listFiles { f -> Regex("p\\d{3}\\.jpg").matches(f.name) }?.sortedBy { it.name } ?: emptyList()
 

@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
@@ -67,7 +68,12 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
             progress("Membaca arsip…")
             ctx.contentResolver.openInputStream(uri)!!.use { extract(it, tmp, progress) }
             val dbFile = File(tmp, "app.db")
-            if (!dbFile.exists()) error("Bukan file backup Notebloc (app.db tidak ditemukan)")
+            if (!dbFile.exists()) {
+                // bukan .nb-bak Notebloc: coba format ZIP ekspor kita sendiri (thumbnail/meta.json)
+                if (tmp.walkTopDown().any { it.name == "meta.json" && it.parentFile?.name == "thumbnail" })
+                    return@withContext importOwn(tmp, progress, made)
+                error("Bukan file backup yang dikenal (tidak ada app.db maupun thumbnail/meta.json)")
+            }
             progress("Membaca database…")
             val sq = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
             val docRows = ArrayList<DocRow>()
@@ -212,6 +218,106 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
         } finally {
             tmp.deleteRecursively()
         }
+    }
+
+    // ---------- format ZIP ekspor kita (lihat BackupExporter) ----------
+
+    private suspend fun importOwn(tmp: File, progress: (String) -> Unit, made: MutableList<File>): ImportResult {
+        val dao = db.dao()
+        val folderMeta = HashMap<String, JSONObject>()
+        File(tmp, "backup.json").takeIf { it.exists() }?.let { f ->
+            runCatching {
+                val arr = JSONObject(f.readText()).optJSONArray("folders")
+                if (arr != null) for (i in 0 until arr.length()) arr.getJSONObject(i).let { folderMeta[it.getString("path")] = it }
+            }
+        }
+        val rootPath = tmp.canonicalPath
+        fun rel(f: File) = f.canonicalPath.removePrefix(rootPath).trimStart(File.separatorChar).replace(File.separatorChar, '/')
+        val docDirs = tmp.walkTopDown()
+            .filter { it.isDirectory && File(it, "thumbnail/meta.json").exists() }
+            .sortedBy { rel(it) }.toList()
+
+        val allFolders = dao.allFolders().toMutableList()
+        val allDocs = dao.allDocs()
+        val cache = HashMap<String, Long?>()
+        var nFolders = 0; var nDocs = 0; var nPages = 0
+        var nNote = 0; var nOcr = 0; var nMarkup = 0
+        var missing = 0; var empty = 0; var existing = 0
+
+        db.withTransaction {
+            suspend fun ensure(path: String): Long? {
+                if (path.isEmpty()) return null
+                if (cache.containsKey(path)) return cache[path]
+                val parent = ensure(path.substringBeforeLast('/', ""))
+                val fm = folderMeta[path]
+                val name = fm?.optString("name")?.takeIf { it.isNotBlank() } ?: path.substringAfterLast('/').removePrefix("folder_")
+                val found = allFolders.firstOrNull { it.parentId == parent && it.name == name }
+                val id = if (found != null) found.id else {
+                    val color = fm?.optInt("color", FolderColors[0]) ?: FolderColors[0]
+                    val created = fm?.optLong("createdAt", 0L)?.takeIf { it > 0 } ?: System.currentTimeMillis()
+                    val nid = dao.insertFolder(FolderEntity(name = name, parentId = parent, color = color, createdAt = created))
+                    allFolders.add(FolderEntity(nid, name, parent, color, created))
+                    nFolders++
+                    nid
+                }
+                cache[path] = id
+                return id
+            }
+            // folder kosong dari backup.json juga dipulihkan
+            for (p in folderMeta.keys.sorted()) ensure(p)
+
+            for ((i, dd) in docDirs.withIndex()) {
+                progress("Mengimpor dokumen ${i + 1}/${docDirs.size}…")
+                val meta = JSONObject(File(dd, "thumbnail/meta.json").readText())
+                val folderId = ensure(rel(dd).substringBeforeLast('/', ""))
+                val title = meta.optString("title").ifBlank { "Document" }
+                val created = meta.optLong("createdAt", 0L).takeIf { it > 0 } ?: System.currentTimeMillis()
+                if (allDocs.any { it.folderId == folderId && it.title == title && it.createdAt == created }) { existing++; continue }
+                val arr = meta.optJSONArray("pages")
+                val pages = (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it) }.sortedBy { it.optInt("index") }
+                val usable = pages.filter { File(dd, it.optString("file")).exists() }
+                missing += pages.size - usable.size
+                if (usable.isEmpty()) { empty++; continue }
+
+                val docId = dao.insertDoc(
+                    DocumentEntity(
+                        title = title, folderId = folderId, pageCount = usable.size, sizeBytes = 0,
+                        createdAt = created, modifiedAt = meta.optLong("modifiedAt", 0L)
+                    )
+                )
+                val dir = repo.docDir(docId)
+                dir.mkdirs(); made.add(dir)
+                val ents = ArrayList<PageEntity>()
+                usable.forEachIndexed { k, p ->
+                    val n = k + 1
+                    moveFile(File(dd, p.optString("file")), File(dir, "p%03d.jpg".format(n)))
+                    if (!p.isNull("thumb")) File(dd, "thumbnail/" + p.optString("thumb")).takeIf { it.exists() }
+                        ?.let { moveFile(it, File(dir, "t%03d.jpg".format(n))) }
+                    val note = p.optString("note"); val ocr = p.optString("ocr")
+                    val markup = if (p.isNull("markup")) null else p.optString("markup").takeIf { it.isNotBlank() }
+                    if (note.isNotBlank()) nNote++
+                    if (ocr.isNotBlank()) nOcr++
+                    if (markup != null) nMarkup++
+                    ents.add(
+                        PageEntity(
+                            docId = docId, idx = n, title = p.optString("title"), note = note, ocr = ocr, markup = markup,
+                            processInfo = if (p.isNull("processInfo")) null else p.optString("processInfo"),
+                            originalName = p.optString("originalName"), jpgQuality = p.optInt("quality", 80),
+                            width = p.optInt("width"), height = p.optInt("height"),
+                            createdAt = p.optLong("createdAt"), modifiedAt = p.optLong("modifiedAt")
+                        )
+                    )
+                }
+                dao.insertPages(ents)
+                val size = dir.listFiles()?.sumOf { it.length() } ?: 0L
+                dao.updateDoc(
+                    DocumentEntity(docId, title, folderId, usable.size, size, created, null, meta.optLong("modifiedAt", 0L))
+                )
+                nDocs++; nPages += usable.size
+            }
+        }
+        made.clear()
+        return ImportResult(nFolders, nDocs, nPages, nNote, nOcr, nMarkup, 0, missing, empty, existing)
     }
 
     // ---------- ekstraksi arsip ----------
