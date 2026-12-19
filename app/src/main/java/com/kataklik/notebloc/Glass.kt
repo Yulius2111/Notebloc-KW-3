@@ -3,6 +3,13 @@ package com.kataklik.notebloc
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -39,4 +46,36 @@ fun Modifier.glassEdge(top: Boolean): Modifier {
         val y = if (top) 0.5f else size.height - 0.5f
         drawLine(g.border, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
     }
+}
+
+/**
+ * Bilah melayang di bawah (pengganti bilah biru atas): kapsul berwarna tema, tombol putih kecil di dalamnya.
+ * Ukuran sengaja kecil supaya tidak menutupi isi; konten di belakangnya tetap terlihat saat tema kaca dipakai.
+ */
+@Composable
+fun FloatingBar(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val g = LocalGlass.current
+    androidx.compose.foundation.layout.Row(
+        modifier.navigationBarsPadding().padding(bottom = 8.dp)
+            .shadow(6.dp, androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+            .background(g.color)
+            .padding(5.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/** Tombol putih kecil (±30% lebih kecil dari tombol bawah lama) untuk [FloatingBar]. */
+@Composable
+fun BarBtn(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    androidx.compose.foundation.layout.Box(
+        modifier.size(46.dp, 38.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp))
+            .background(Color.White)
+            .clickable(onClick = onClick),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+        content = content
+    )
 }

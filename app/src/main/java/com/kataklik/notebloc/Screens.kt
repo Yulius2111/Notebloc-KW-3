@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
@@ -280,49 +281,6 @@ fun HomeScreen(
                         Text(if (sel.size >= total) "BATAL PILIH SEMUA" else "PILIH SEMUA", color = white)
                     }
                 }
-            ) else TopAppBar(
-                modifier = Modifier.glassEdge(false),
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = LocalGlass.current.color, titleContentColor = white,
-                    navigationIconContentColor = white, actionIconContentColor = white
-                ),
-                navigationIcon = {
-                    if (st.folderId != null) IconButton(onClick = { vm.up() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali")
-                    } else IconButton(onClick = { scope.launch { drawer.open() } }) {
-                        Icon(Icons.Default.Menu, "Menu")
-                    }
-                },
-                title = {
-                    if (searching) TextField(
-                        value = query, onValueChange = { vm.query.value = it }, singleLine = true,
-                        placeholder = { Text("Cari dokumen / folder") },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                            focusedTextColor = white, unfocusedTextColor = white, cursorColor = white,
-                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                            focusedPlaceholderColor = white.copy(alpha = 0.7f), unfocusedPlaceholderColor = white.copy(alpha = 0.7f)
-                        )
-                    ) else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                actions = {
-                    IconButton(onClick = {
-                        if (searching) { searching = false; vm.query.value = "" } else searching = true
-                    }) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, "Cari") }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Folder baru") }, onClick = { menu = false; dlg = Dlg.NewFolder })
-                            DropdownMenuItem(text = { Text("Urutkan: nama") }, onClick = { menu = false; vm.setSort(SortBy.NAME) })
-                            DropdownMenuItem(text = { Text("Urutkan: tanggal") }, onClick = { menu = false; vm.setSort(SortBy.DATE) })
-                            DropdownMenuItem(text = { Text("Urutkan: manual (tahan & geser)") }, onClick = { menu = false; vm.setSort(SortBy.MANUAL) })
-                            DropdownMenuItem(
-                                text = { Text(if (grid) "Tampilan daftar" else "Tampilan grid") },
-                                onClick = { menu = false; vm.grid.value = !grid }
-                            )
-                        }
-                    }
-                }
             )
         },
         bottomBar = {
@@ -340,24 +298,7 @@ fun HomeScreen(
                     vm.clearSel()
                 },
                 onExport = { vm.pendingExport = vm.selectedExport(); vm.clearSel(); onExport() }
-            ) else Row(
-                Modifier.fillMaxWidth().background(LocalGlass.current.color).glassEdge(true).navigationBarsPadding().padding(12.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                BigBtn(onGallery) {
-                    val w = size.width; val h = size.height
-                    val p = Path().apply {
-                        moveTo(w * .22f, h * .72f); lineTo(w * .42f, h * .38f); lineTo(w * .58f, h * .62f)
-                        lineTo(w * .68f, h * .5f); lineTo(w * .8f, h * .72f); close()
-                    }
-                    drawPath(p, Teal)
-                    drawCircle(Teal, radius = h * .07f, center = Offset(w * .7f, h * .3f))
-                }
-                Spacer(Modifier.width(20.dp))
-                BigBtn(onScan) {
-                    drawCircle(Teal, radius = size.minDimension * .28f, style = Stroke(width = size.minDimension * .1f))
-                }
-            }
+            )
         }
     ) { pad ->
         Box(Modifier.fillMaxSize()) {
@@ -367,7 +308,7 @@ fun HomeScreen(
             )
             LazyVerticalGrid(
                 columns = GridCells.Fixed(if (grid) 2 else 1), state = gridState,
-                contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding()),
+                contentPadding = PaddingValues(top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + (if (selecting) 4.dp else 84.dp)),
                 modifier = Modifier.fillMaxSize().gridReorder(
                     grid = gridState, drag = drag, scope = scope, enabled = query.isBlank(),
                     canSwap = { a, b -> (a as String).first() == (b as String).first() },
@@ -431,6 +372,72 @@ fun HomeScreen(
                             "Ganti thumbnail" to { vm.coverPickId.value = d.id }
                         )
                     )
+                }
+            }
+
+            // ---------- bilah melayang di bawah (menggantikan bilah biru atas + bawah) ----------
+            if (!selecting) Column(
+                Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (searching) {
+                    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 6.dp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
+                    ) {
+                        TextField(
+                            value = query, onValueChange = { vm.query.value = it }, singleLine = true,
+                            placeholder = { Text("Cari dokumen / folder") },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                            )
+                        )
+                    }
+                }
+                FloatingBar {
+                    BarBtn(onClick = {
+                        if (st.folderId != null) vm.up() else scope.launch { drawer.open() }
+                    }) {
+                        Icon(
+                            if (st.folderId != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
+                            if (st.folderId != null) "Kembali" else "Menu", tint = Teal
+                        )
+                    }
+                    BarBtn(onClick = {
+                        if (searching) { searching = false; vm.query.value = "" } else searching = true
+                    }) { Icon(if (searching) Icons.Default.Close else Icons.Default.Search, "Cari", tint = Teal) }
+                    BarBtn(onClick = onGallery) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val w = size.width; val h = size.height
+                            val p = Path().apply {
+                                moveTo(w * .22f, h * .72f); lineTo(w * .42f, h * .38f); lineTo(w * .58f, h * .62f)
+                                lineTo(w * .68f, h * .5f); lineTo(w * .8f, h * .72f); close()
+                            }
+                            drawPath(p, Teal)
+                            drawCircle(Teal, radius = h * .07f, center = Offset(w * .7f, h * .3f))
+                        }
+                    }
+                    BarBtn(onClick = onScan) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawCircle(Teal, radius = size.minDimension * .28f, style = Stroke(width = size.minDimension * .1f))
+                        }
+                    }
+                    Box {
+                        BarBtn(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu lain", tint = Teal) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Folder baru") }, onClick = { menu = false; dlg = Dlg.NewFolder })
+                            DropdownMenuItem(text = { Text("Urutkan: nama") }, onClick = { menu = false; vm.setSort(SortBy.NAME) })
+                            DropdownMenuItem(text = { Text("Urutkan: tanggal") }, onClick = { menu = false; vm.setSort(SortBy.DATE) })
+                            DropdownMenuItem(text = { Text("Urutkan: manual (tahan & geser)") }, onClick = { menu = false; vm.setSort(SortBy.MANUAL) })
+                            DropdownMenuItem(
+                                text = { Text(if (grid) "Tampilan daftar" else "Tampilan grid") },
+                                onClick = { menu = false; vm.grid.value = !grid }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -674,21 +681,8 @@ fun DocGridScreen(
     val order = ov?.takeIf { it.first == doc.modifiedAt }?.second ?: pages.indices.toList()
     val ctxG = androidx.compose.ui.platform.LocalContext.current
     val stamps = remember(pages) { pages.map { it.lastModified() } }
-    Scaffold(topBar = {
-        TopAppBar(
-            modifier = Modifier.glassEdge(false),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = LocalGlass.current.color, titleContentColor = Color.White,
-                navigationIconContentColor = Color.White, actionIconContentColor = Color.White
-            ),
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
-            title = { BarTitle(if (pickCover) "Pilih thumbnail: ${doc.title}" else doc.title) },
-            actions = {
-                if (pickCover) TextButton(onClick = onAuto) { Text("OTOMATIS", color = Color.White) }
-                else IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") }
-            }
-        )
-    }) { pad ->
+    Scaffold { pad ->
+      Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2), state = gridState,
             modifier = Modifier.fillMaxSize().gridReorder(
@@ -705,7 +699,7 @@ fun DocGridScreen(
             ),
             contentPadding = PaddingValues(
                 start = 4.dp, end = 4.dp,
-                top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 4.dp
+                top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 72.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -792,6 +786,19 @@ fun DocGridScreen(
                 }
             }
         }
+        FloatingBar(Modifier.align(Alignment.BottomCenter)) {
+            BarBtn(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali", tint = Teal) }
+            Text(
+                if (pickCover) "Pilih thumbnail: ${doc.title}" else doc.title,
+                color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 170.dp).padding(horizontal = 4.dp),
+                style = LocalTextStyle.current.copy(shadow = LocalGlass.current.textShadow)
+            )
+            if (pickCover) TextButton(onClick = onAuto, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("OTOMATIS", color = Color.White, fontSize = 13.sp)
+            } else BarBtn(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF", tint = Teal) }
+        }
+      }
     }
 }
 

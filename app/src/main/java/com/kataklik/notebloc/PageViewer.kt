@@ -95,26 +95,19 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> 
         ViewerMode.RECROP -> RecropScreen(vm, doc, editIdx, pages.getOrNull(editIdx)) { mode = ViewerMode.VIEW }
         ViewerMode.MARKUP -> MarkupScreen(vm, doc, editIdx, pages.getOrNull(editIdx)) { mode = ViewerMode.VIEW }
         else -> Scaffold(
-            topBar = {
-                TopAppBar(
-                    modifier = Modifier.glassEdge(false),
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = LocalGlass.current.color, titleContentColor = Color.White,
-                        navigationIconContentColor = Color.White, actionIconContentColor = Color.White
-                    ),
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
-                    title = { BarTitle(doc.title) },
-                    actions = { IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") } }
-                )
-            },
             bottomBar = {
-                if (mode == ViewerMode.VIEW) PageToolBar(
-                    onDelete = { askDelete = true },
-                    onRecrop = { editIdx = pageNo; mode = ViewerMode.RECROP },
-                    onMarkup = { editIdx = pageNo; mode = ViewerMode.MARKUP },
-                    onNote = { editIdx = pageNo; noteText = cur?.note.orEmpty(); mode = ViewerMode.NOTE },
-                    hasNote = !cur?.note.isNullOrBlank()
-                )
+                if (mode == ViewerMode.VIEW) Box(Modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+                    FloatingBar {
+                        BarBtn(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali", tint = Teal) }
+                        BarBtn(onClick = { askDelete = true }) { PathIcon(Ico.DELETE, tint = Teal, size = 22.dp) }
+                        BarBtn(onClick = { editIdx = pageNo; mode = ViewerMode.RECROP }) { PathIcon(Ico.CROP, tint = Teal, size = 22.dp) }
+                        BarBtn(onClick = { editIdx = pageNo; mode = ViewerMode.MARKUP }) { PathIcon(Ico.EDIT, tint = Teal, size = 22.dp) }
+                        BarBtn(onClick = { editIdx = pageNo; noteText = cur?.note.orEmpty(); mode = ViewerMode.NOTE }) {
+                            PathIcon(Ico.NOTE, tint = if (!cur?.note.isNullOrBlank()) NoteRed else Teal, size = 22.dp)
+                        }
+                        BarBtn(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF", tint = Teal) }
+                    }
+                }
             }
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize().background(Color.Black)) {
