@@ -27,12 +27,15 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)
     val scan = ScanSession(app, viewModelScope)
     var pendingCamera: File? = null
-    var pdfTarget: DocumentEntity? = null
     val currentId = MutableStateFlow<Long?>(null)
     val query = MutableStateFlow("")
     val sort = MutableStateFlow(SortBy.DATE)
     val grid = MutableStateFlow(false)
     val openDocId = MutableStateFlow<Long?>(null)
+    /** Halaman yang sedang dilihat di viewer (mulai 0); null = tampilkan grid halaman dokumen. */
+    val openPage = MutableStateFlow<Int?>(null)
+    /** Dokumen yang sedang dipilihkan thumbnail-nya (mode "Ganti thumbnail"); null = tidak aktif. */
+    val coverPickId = MutableStateFlow<Long?>(null)
     val busy = MutableStateFlow(false)
     val busyText = MutableStateFlow("")
     val importReport = MutableStateFlow<String?>(null)
@@ -172,6 +175,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteDoc(d: DocumentEntity) = viewModelScope.launch { repo.deleteDoc(d) }
+
+    fun openDoc(id: Long) { openPage.value = null; openDocId.value = id }
+    fun setCover(d: DocumentEntity, pageIdx: Int) { coverPickId.value = null; viewModelScope.launch { repo.setCover(d, pageIdx) } }
+    fun resetCover(d: DocumentEntity) { coverPickId.value = null; viewModelScope.launch { repo.resetCover(d) } }
 
     fun restoreDoc(d: DocumentEntity) = viewModelScope.launch { repo.restoreDoc(d) }
     fun restoreFolder(f: FolderEntity) = viewModelScope.launch { repo.restoreFolder(f) }

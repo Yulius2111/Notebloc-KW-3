@@ -33,6 +33,7 @@ data class ExportResult(val folders: Int, val docs: Int, val pages: Int) {
  *         thumbnail/
  *           IMG_0001.jpg             thumbnail halaman
  *           IMG_0001.txt             judul + catatan + OCR (jika ada)
+ *           _doc_cover.jpg           thumbnail dokumen pilihan pengguna (hanya bila diganti; dicatat di meta.json: "cover")
  *           meta.json                semua data pengelolaan dokumen & halaman
  *   dokumen_TanpaFolder/...          dokumen di akar langsung di akar ZIP
  *
@@ -97,7 +98,7 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
                     val dp = (if (parent.isEmpty()) "" else "$parent/") + unique(parent, clean("dokumen_" + d.title))
                     val files = repo.pageFiles(d.id)
                     val ents = repo.pagesOf(d.id).associateBy { it.idx }
-                    val names = HashSet<String>()
+                    val names = hashSetOf("_doc_cover")
                     val pageArr = JSONArray()
 
                     files.forEachIndexed { k, f ->
@@ -135,8 +136,14 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
                         )
                         nPages++
                     }
+                    // thumbnail dokumen pilihan pengguna: 1 berkas, ikut masuk folder thumbnail/ bersama meta.json
+                    val cv = repo.customCover(d.id)
+                    val hasCover = cv.exists()
+                    if (hasCover) put(z, "$dp/thumbnail/_doc_cover.jpg", cv, sums)
                     val meta = JSONObject().put("format", 1).put("title", d.title)
-                        .put("createdAt", d.createdAt).put("modifiedAt", d.modifiedAt).put("pages", pageArr)
+                        .put("createdAt", d.createdAt).put("modifiedAt", d.modifiedAt)
+                        .put("cover", if (hasCover) "_doc_cover.jpg" else JSONObject.NULL)
+                        .put("pages", pageArr)
                     put(z, "$dp/thumbnail/meta.json", meta.toString(2).toByteArray(), sums)
                     nDocs++
                 }

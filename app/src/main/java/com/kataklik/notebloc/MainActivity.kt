@@ -57,15 +57,6 @@ class MainActivity : ComponentActivity() {
         } else exportLauncher.launch(exportName)
     }
 
-    private val savePdfLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        val d = vm.pdfTarget
-        if (uri != null && d != null) lifecycleScope.launch {
-            runCatching { vm.repo.exportPdfTo(d, uri) }
-                .onSuccess { Toast.makeText(this@MainActivity, "PDF tersimpan", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(this@MainActivity, "Gagal simpan PDF: ${it.message}", Toast.LENGTH_LONG).show() }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!OpenCvProcessor.init()) Toast.makeText(this, "OpenCV gagal dimuat", Toast.LENGTH_LONG).show()
@@ -74,7 +65,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = lightColorScheme(primary = Teal)) {
                 App(
                     vm, onScan = ::takePhoto, onGallery = ::pickImages,
-                    onShare = ::sharePdf, onShareMany = ::sharePdfs, onSavePdf = ::savePdf,
+                    onShare = ::sharePdf, onShareMany = ::sharePdfs,
                     onImport = { importLauncher.launch(arrayOf("*/*")) },
                     onExport = ::startExport
                 )
@@ -101,11 +92,6 @@ class MainActivity : ComponentActivity() {
 
     private fun pickImages() {
         pickLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-    }
-
-    private fun savePdf(d: DocumentEntity) {
-        vm.pdfTarget = d
-        savePdfLauncher.launch(d.title.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf")
     }
 
     private fun sharePdfs(docs: List<DocumentEntity>) {

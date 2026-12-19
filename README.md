@@ -39,3 +39,15 @@ lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan an
 - **Mode pilih ganda**: tahan folder/dokumen -> muncul checkbox, "N dipilih", PILIH SEMUA / BATAL PILIH SEMUA.
   Bilah bawah: Hapus (ke Tempat sampah), Pindahkan, Bagikan (PDF; banyak dokumen = beberapa PDF), Lainnya:
   Ganti nama (hanya bila satu item dipilih) dan Ekspor (ZIP hanya item terpilih, folder ikut isinya).
+
+## Versi 11 (zip v11)
+
+- **Buka dokumen = grid halaman** (2 kolom, seperti Notebloc asli): tiap kotak menampilkan thumbnail halaman + nomor,
+  tanggal, dan ukuran. Ketuk satu halaman -> viewer yang bisa digeser, langsung di halaman yang diketuk.
+  Tombol kembali: viewer -> grid -> daftar dokumen.
+- **Ganti thumbnail**: menu titik tiga dokumen (di bawah Hapus). Thumbnail dokumen otomatis (halaman pertama);
+  opsi ini untuk menggantinya: ketuk halaman yang diinginkan, atau **OTOMATIS** untuk kembali ke bawaan.
+  Disimpan sebagai satu berkas `cover.jpg` per dokumen.
+- **Ekspor/impor**: thumbnail pilihan masuk ke folder `thumbnail/` dokumen (`_doc_cover.jpg`) bersama `meta.json`
+  (kunci `"cover"`), dan dipulihkan saat impor. Backup lama tanpa kunci ini tetap bisa diimpor.
+- Viewer: judul diperkecil (maks. 2 baris) supaya nama dokumen terbaca; tombol **Simpan PDF** dihapus (pakai Bagikan).

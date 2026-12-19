@@ -322,6 +322,9 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                         )
                     )
                 }
+                // thumbnail dokumen pilihan pengguna (bila ada di backup)
+                if (!meta.isNull("cover")) File(dd, "thumbnail/" + meta.optString("cover")).takeIf { it.exists() }
+                    ?.let { moveFile(it, File(dir, "cover.jpg")) }
                 dao.insertPages(ents)
                 val size = dir.listFiles()?.sumOf { it.length() } ?: 0L
                 dao.updateDoc(

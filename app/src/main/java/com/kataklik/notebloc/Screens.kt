@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -74,7 +76,6 @@ sealed interface Dlg {
 fun App(
     vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit,
     onShare: (DocumentEntity) -> Unit, onShareMany: (List<DocumentEntity>) -> Unit,
-    onSavePdf: (DocumentEntity) -> Unit,
     onImport: () -> Unit, onExport: () -> Unit
 ) {
     val openId by vm.openDocId.collectAsState()
@@ -85,12 +86,28 @@ fun App(
     val showTrash by vm.showTrash.collectAsState()
     val exportAlert by vm.exportAlert.collectAsState()
     val doc = st.allDocs.find { it.id == openId }
+    val openPage by vm.openPage.collectAsState()
+    val pickId by vm.coverPickId.collectAsState()
+    val pickDoc = st.allDocs.find { it.id == pickId }
     Box(Modifier.fillMaxSize()) {
         if (vm.scan.active) {
             ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
+        } else if (pickDoc != null) {
+            // mode "Ganti thumbnail": ketuk halaman = jadi thumbnail dokumen
+            BackHandler { vm.coverPickId.value = null }
+            DocGridScreen(
+                vm, pickDoc, pickCover = true, onBack = { vm.coverPickId.value = null },
+                onShare = {}, onOpen = { vm.setCover(pickDoc, it) }, onAuto = { vm.resetCover(pickDoc) }
+            )
+        } else if (doc != null && openPage != null) {
+            BackHandler { vm.openPage.value = null }
+            ViewerScreen(vm, doc, startPage = openPage ?: 0, onBack = { vm.openPage.value = null }, onShare = { onShare(doc) })
         } else if (doc != null) {
             BackHandler { vm.openDocId.value = null }
-            ViewerScreen(vm, doc, onBack = { vm.openDocId.value = null }, onShare = { onShare(doc) }, onSavePdf = { onSavePdf(doc) })
+            DocGridScreen(
+                vm, doc, pickCover = false, onBack = { vm.openDocId.value = null },
+                onShare = { onShare(doc) }, onOpen = { vm.openPage.value = it }
+            )
         } else if (showTrash) {
             TrashScreen(vm)
         } else {
@@ -307,7 +324,9 @@ fun HomeScreen(
                         grid = grid,
                         thumb = {
                             AsyncImage(
-                                model = vm.repo.cover(d.id), contentDescription = null,
+                                // modifiedAt ikut jadi kunci cache: thumbnail yang diganti (nama berkas sama) langsung tampil baru
+                                model = ImageRequest.Builder(ctx).data(vm.repo.cover(d.id)).setParameter("v", d.modifiedAt).build(),
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
                             )
@@ -316,11 +335,12 @@ fun HomeScreen(
                         lines = listOf("Dibuat: ${dateFmt.format(d.createdAt)}", "${d.pageCount} Hal, ${fmtSize(d.sizeBytes)}"),
                         selecting = selecting, checked = "d${d.id}" in sel,
                         onLong = { vm.toggleSel("d${d.id}") },
-                        onClick = { if (selecting) vm.toggleSel("d${d.id}") else vm.openDocId.value = d.id },
+                        onClick = { if (selecting) vm.toggleSel("d${d.id}") else vm.openDoc(d.id) },
                         actions = listOf(
                             "Ganti nama" to { dlg = Dlg.RenameDoc(d) },
                             "Pindahkan" to { dlg = Dlg.MoveDoc(d) },
-                            "Hapus" to { dlg = Dlg.DeleteDoc(d) }
+                            "Hapus" to { dlg = Dlg.DeleteDoc(d) },
+                            "Ganti thumbnail" to { vm.coverPickId.value = d.id }
                         )
                     )
                 }
@@ -505,11 +525,77 @@ fun ConfirmDialog(msg: String, onDismiss: () -> Unit, okLabel: String = "Hapus",
     )
 }
 
+private val pageDateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+
+/** Judul bilah atas: kecil dan boleh 2 baris supaya nama dokumen selalu terbaca. */
+@Composable
+private fun BarTitle(t: String) =
+    Text(t, fontSize = 15.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+/**
+ * Isi dokumen = grid 2 kolom thumbnail halaman (nomor, tanggal, ukuran). Ketuk halaman -> viewer yang bisa digeser.
+ * pickCover = true: dipakai untuk "Ganti thumbnail" (ketuk halaman = jadikan thumbnail dokumen).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: () -> Unit, onSavePdf: () -> Unit) {
+fun DocGridScreen(
+    vm: MainVM, doc: DocumentEntity, pickCover: Boolean,
+    onBack: () -> Unit, onShare: () -> Unit, onOpen: (Int) -> Unit, onAuto: () -> Unit = {}
+) {
+    val pages = remember(doc.id, doc.pageCount, doc.modifiedAt) { vm.repo.pageFiles(doc.id) }
+    val meta by produceState(emptyList<PageEntity>(), doc.id) { value = vm.repo.pagesOf(doc.id) }
+    val byIdx = remember(meta) { meta.associateBy { it.idx } }
+    Scaffold(topBar = {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Teal, titleContentColor = Color.White,
+                navigationIconContentColor = Color.White, actionIconContentColor = Color.White
+            ),
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
+            title = { BarTitle(if (pickCover) "Pilih thumbnail: ${doc.title}" else doc.title) },
+            actions = {
+                if (pickCover) TextButton(onClick = onAuto) { Text("OTOMATIS", color = Color.White) }
+                else IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") }
+            }
+        )
+    }) { pad ->
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2), modifier = Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            itemsIndexed(pages, key = { _, f -> f.name }) { i, f ->
+                val ts = byIdx[i + 1]?.createdAt?.takeIf { it > 0 } ?: doc.createdAt
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFFEEEEEE)).clickable { onOpen(i) }) {
+                    AsyncImage(
+                        model = f, contentDescription = null,
+                        contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                    )
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Teal.copy(alpha = 0.92f))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.border(1.dp, Color.White).padding(horizontal = 3.dp)) {
+                            Text("%02d".format(i + 1), color = Color.White, fontSize = 14.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "${pageDateFmt.format(ts)}, ${fmtSize(f.length())}", color = Color.White,
+                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> Unit, onShare: () -> Unit) {
     val pages = remember(doc.id, doc.pageCount) { vm.repo.pageFiles(doc.id) }
-    val pager = rememberPagerState { pages.size }
+    val pager = rememberPagerState(initialPage = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) { pages.size }
     val meta by produceState(emptyList<PageEntity>(), doc.id) { value = vm.repo.pagesOf(doc.id) }
     val cur = meta.getOrNull(pager.currentPage)
     Scaffold(topBar = {
@@ -519,9 +605,8 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: (
                 navigationIconContentColor = Color.White, actionIconContentColor = Color.White
             ),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
-            title = { Text(doc.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { BarTitle(doc.title) },
             actions = {
-                TextButton(onClick = onSavePdf) { Text("Simpan PDF", color = Color.White) }
                 IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") }
             }
         )

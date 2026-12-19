@@ -1,6 +1,8 @@
 package com.kataklik.notebloc
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,7 +27,12 @@ class Repo(private val ctx: Context) {
 
     fun docDir(id: Long) = File(ctx.filesDir, "docs/$id")
     fun firstPage(id: Long) = File(docDir(id), "p001.jpg")
-    fun cover(id: Long): File = File(docDir(id), "t001.jpg").takeIf { it.exists() } ?: firstPage(id)
+    /** Thumbnail pilihan pengguna (1 berkas per dokumen). Tidak ada = otomatis (thumbnail/halaman pertama). */
+    fun customCover(id: Long) = File(docDir(id), "cover.jpg")
+    fun cover(id: Long): File =
+        customCover(id).takeIf { it.exists() }
+            ?: File(docDir(id), "t001.jpg").takeIf { it.exists() }
+            ?: firstPage(id)
     suspend fun pagesOf(id: Long): List<PageEntity> = dao.pagesOf(id)
     suspend fun importBackup(uri: Uri, progress: (String) -> Unit): ImportResult =
         NbBakImporter(ctx, AppDb.get(ctx), this).run(uri, progress)
@@ -142,7 +149,33 @@ class Repo(private val ctx: Context) {
         out
     }
 
-    suspend fun exportPdfTo(d: DocumentEntity, uri: Uri) = withContext(Dispatchers.IO) {
-        ctx.contentResolver.openOutputStream(uri)?.use { DocumentExporter.exportToPdf(pageFiles(d.id), it) }
+    /** Jadikan halaman ke-[pageIdx] (mulai 0) sebagai thumbnail dokumen. Disimpan sebagai satu berkas cover.jpg. */
+    suspend fun setCover(d: DocumentEntity, pageIdx: Int) = withContext(Dispatchers.IO) {
+        val src = pageFiles(d.id).getOrNull(pageIdx) ?: return@withContext
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(src.path, o)
+        var s = 1
+        while (o.outWidth / (s * 2) >= 500 && o.outHeight / (s * 2) >= 500) s *= 2
+        val b = BitmapFactory.decodeFile(src.path, BitmapFactory.Options().apply { inSampleSize = s })
+            ?: return@withContext
+        val tmp = File(docDir(d.id), "cover.tmp")
+        tmp.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        b.recycle()
+        val dst = customCover(d.id)
+        dst.delete()
+        tmp.renameTo(dst)
+        touch(d)
+    }
+
+    /** Kembali ke thumbnail otomatis. */
+    suspend fun resetCover(d: DocumentEntity) = withContext(Dispatchers.IO) {
+        customCover(d.id).delete()
+        touch(d)
+    }
+
+    /** Perbarui modifiedAt/ukuran supaya daftar dokumen digambar ulang dengan thumbnail baru. */
+    private suspend fun touch(d: DocumentEntity) {
+        val size = docDir(d.id).listFiles()?.sumOf { it.length() } ?: d.sizeBytes
+        dao.updateDoc(d.copy(sizeBytes = size, modifiedAt = System.currentTimeMillis()))
     }
 }
