@@ -13,8 +13,8 @@ android {
         applicationId = "com.kataklik.notebloc"
         minSdk = 24
         targetSdk = 34
-        versionCode = 14
-        versionName = "14"
+        versionCode = 15
+        versionName = "15"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 

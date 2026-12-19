@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.unit.dp
 
 /**
  * Tampilan bar (atas, bawah, judul & info halaman). Bawaan SOLID = tampilan lama.

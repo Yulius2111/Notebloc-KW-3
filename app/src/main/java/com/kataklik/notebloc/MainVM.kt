@@ -215,6 +215,17 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         return "$base${extra}_$stamp.zip"
     }
 
+    /** Hapus satu halaman permanen; bila itu halaman terakhir dokumen ikut ke Tempat sampah dan layar ditutup. */
+    fun deletePage(d: DocumentEntity, idx: Int) {
+        viewModelScope.launch {
+            if (repo.deletePage(d, idx)) { openPage.value = null; openDocId.value = null }
+        }
+    }
+    fun saveNote(d: DocumentEntity, idx: Int, note: String) { viewModelScope.launch { repo.saveNote(d, idx, note) } }
+    fun replacePage(d: DocumentEntity, idx: Int, bmp: android.graphics.Bitmap, done: () -> Unit = {}) {
+        viewModelScope.launch { repo.replacePage(d, idx, bmp); done() }
+    }
+
     fun openDoc(id: Long) { openPage.value = null; openDocId.value = id }
     fun setCover(d: DocumentEntity, pageIdx: Int) { coverPickId.value = null; viewModelScope.launch { repo.setCover(d, pageIdx) } }
     fun resetCover(d: DocumentEntity) { coverPickId.value = null; viewModelScope.launch { repo.resetCover(d) } }

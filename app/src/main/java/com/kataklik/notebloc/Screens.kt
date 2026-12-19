@@ -641,7 +641,7 @@ private val pageDateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
 /** Judul bilah atas: kecil dan boleh 2 baris supaya nama dokumen selalu terbaca. */
 @Composable
-private fun BarTitle(t: String) =
+internal fun BarTitle(t: String) =
     Text(
         t, fontSize = 18.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
         style = LocalTextStyle.current.copy(shadow = LocalGlass.current.textShadow)
@@ -770,56 +770,6 @@ fun DocGridScreen(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ViewerScreen(vm: MainVM, doc: DocumentEntity, startPage: Int, onBack: () -> Unit, onShare: () -> Unit) {
-    val pages = remember(doc.id, doc.pageCount) { vm.repo.pageFiles(doc.id) }
-    val pager = rememberPagerState(initialPage = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) { pages.size }
-    val meta by produceState(emptyList<PageEntity>(), doc.id) { value = vm.repo.pagesOf(doc.id) }
-    val cur = meta.getOrNull(pager.currentPage)
-    Scaffold(topBar = {
-        TopAppBar(
-            modifier = Modifier.glassEdge(false),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = LocalGlass.current.color, titleContentColor = Color.White,
-                navigationIconContentColor = Color.White, actionIconContentColor = Color.White
-            ),
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") } },
-            title = { BarTitle(doc.title) },
-            actions = {
-                IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF") }
-            }
-        )
-    }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize().background(Color.Black)) {
-            HorizontalPager(pager, Modifier.fillMaxSize()) { i ->
-                AsyncImage(
-                    model = pages[i], contentDescription = null,
-                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()
-                )
-            }
-            if (cur != null && (cur.title.isNotBlank() || cur.note.isNotBlank())) Surface(
-                Modifier.align(Alignment.TopCenter).padding(12.dp),
-                color = Color(0x99000000), shape = RoundedCornerShape(12.dp)
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    if (cur.title.isNotBlank()) Text(cur.title, color = Color.White, fontSize = 16.sp)
-                    if (cur.note.isNotBlank()) Text(cur.note, color = Color(0xFFDDDDDD), fontSize = 13.sp)
-                }
-            }
-            Surface(
-                Modifier.align(Alignment.BottomCenter).padding(24.dp),
-                color = Color(0x99000000), shape = RoundedCornerShape(16.dp)
-            ) {
-                Text(
-                    "${pager.currentPage + 1} / ${pages.size}", color = Color.White,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
             }
         }
     }

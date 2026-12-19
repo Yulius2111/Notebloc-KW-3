@@ -78,6 +78,7 @@ interface AppDao {
     @Query("UPDATE folders SET sortPos = :p WHERE id = :id") suspend fun setFolderPos(id: Long, p: Int)
     @Query("UPDATE documents SET sortPos = :p WHERE id = :id") suspend fun setDocPos(id: Long, p: Int)
     @Query("DELETE FROM pages WHERE docId IN (:ids)") suspend fun deletePages(ids: List<Long>)
+    @Query("DELETE FROM pages WHERE docId = :id AND idx = :idx") suspend fun deletePage(id: Long, idx: Int)
 
     @Insert suspend fun insertFolder(f: FolderEntity): Long
     @Insert suspend fun insertDoc(d: DocumentEntity): Long

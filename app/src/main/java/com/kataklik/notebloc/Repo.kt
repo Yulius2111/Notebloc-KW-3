@@ -200,6 +200,63 @@ class Repo(private val ctx: Context) {
         touch(d)
     }
 
+    /** Hapus halaman ke-[pageIdx] (mulai 0) PERMANEN. true = itu halaman terakhir, dokumen dipindah ke Tempat sampah. */
+    suspend fun deletePage(d: DocumentEntity, pageIdx: Int): Boolean = withContext(Dispatchers.IO) {
+        val dir = docDir(d.id)
+        val files = pageFiles(d.id)
+        if (pageIdx !in files.indices) return@withContext false
+        val now = System.currentTimeMillis()
+        if (files.size <= 1) {
+            dao.markDocs(listOf(d.id), now)
+            return@withContext true
+        }
+        files[pageIdx].delete()
+        File(dir, "t%03d.jpg".format(pageIdx + 1)).delete()
+        for (j in pageIdx + 1 until files.size) {
+            val dst = File(dir, "p%03d.jpg".format(j))
+            files[j].renameTo(dst)
+            dst.setLastModified(now + j)   // cap waktu unik: cache gambar tidak salah tampil
+            File(dir, "t%03d.jpg".format(j + 1)).takeIf { it.exists() }?.renameTo(File(dir, "t%03d.jpg".format(j)))
+        }
+        val ents = dao.pagesOf(d.id)
+        AppDb.get(ctx).withTransaction {
+            dao.deletePage(d.id, pageIdx + 1)
+            val shift = ents.filter { it.idx > pageIdx + 1 }.map { it.copy(idx = it.idx - 1) }
+            if (shift.isNotEmpty()) dao.updatePages(shift)
+        }
+        val size = dir.listFiles()?.sumOf { it.length() } ?: d.sizeBytes
+        dao.updateDoc(d.copy(pageCount = files.size - 1, sizeBytes = size, modifiedAt = now))
+        false
+    }
+
+    /** Timpa gambar halaman ke-[pageIdx] (mulai 0) dengan hasil crop ulang / markup. */
+    suspend fun replacePage(d: DocumentEntity, pageIdx: Int, bmp: Bitmap, quality: Int = 92) = withContext(Dispatchers.IO) {
+        val f = pageFiles(d.id).getOrNull(pageIdx) ?: return@withContext
+        val dir = docDir(d.id)
+        val tmp = File(dir, "page.tmp")
+        tmp.writeBytes(ImageCodec.encode(bmp, OutFormat.JPG, quality))
+        f.delete()
+        tmp.renameTo(f)
+        val now = System.currentTimeMillis()
+        f.setLastModified(now)
+        // thumbnail lama (t001.jpg dst.) sudah tidak cocok; dihapus supaya otomatis memakai halaman
+        File(dir, "t%03d.jpg".format(pageIdx + 1)).delete()
+        val e = dao.pagesOf(d.id).firstOrNull { it.idx == pageIdx + 1 }
+        if (e != null) dao.updatePages(listOf(e.copy(width = bmp.width, height = bmp.height, modifiedAt = now)))
+        touch(d)
+    }
+
+    /** Simpan catatan halaman ke-[pageIdx] (mulai 0). */
+    suspend fun saveNote(d: DocumentEntity, pageIdx: Int, note: String) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val e = dao.pagesOf(d.id).firstOrNull { it.idx == pageIdx + 1 }
+        if (e != null) dao.updatePages(listOf(e.copy(note = note, modifiedAt = now)))
+        else if (note.isNotBlank()) dao.insertPages(
+            listOf(PageEntity(docId = d.id, idx = pageIdx + 1, note = note, createdAt = d.createdAt, modifiedAt = now))
+        )
+        touch(d)
+    }
+
     /** Kembali ke thumbnail otomatis. */
     suspend fun resetCover(d: DocumentEntity) = withContext(Dispatchers.IO) {
         customCover(d.id).delete()
