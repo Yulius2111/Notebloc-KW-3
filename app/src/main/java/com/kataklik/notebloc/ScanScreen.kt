@@ -24,7 +24,7 @@ import coil.compose.AsyncImage
 @Composable
 fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSave: () -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
-    var showAdjust by remember { mutableStateOf(false) }
+    var showAdjust by remember { mutableStateOf(s.brightness != 0f || s.contrast != 1f) }
     val white = Color.White
     val tealBtn = ButtonDefaults.buttonColors(containerColor = Teal)
 
@@ -149,7 +149,16 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                     item {
                         FilterChip(
                             selected = showAdjust, colors = chipColors, label = { Text("Terang/Kontras") },
-                            onClick = { showAdjust = !showAdjust }
+                            onClick = {
+                                if (showAdjust) {
+                                    // OFF: sembunyikan slider DAN kembalikan ke default
+                                    showAdjust = false
+                                    if (s.brightness != 0f || s.contrast != 1f) {
+                                        s.brightness = 0f; s.contrast = 1f
+                                        s.refreshPreview()
+                                    }
+                                } else showAdjust = true
+                            }
                         )
                     }
                 }
