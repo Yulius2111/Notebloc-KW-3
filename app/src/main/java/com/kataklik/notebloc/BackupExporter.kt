@@ -44,7 +44,10 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
     private val bad = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
     private fun clean(s: String): String = bad.replace(s, "_").trim().trimEnd('.').ifEmpty { "_" }.take(80)
 
-    suspend fun run(uri: Uri, only: ExportSelection?, progress: (String) -> Unit): ExportResult = withContext(Dispatchers.IO) {
+    suspend fun run(
+        uri: Uri, only: ExportSelection?, progress: (String) -> Unit,
+        onCount: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): ExportResult = withContext(Dispatchers.IO) {
         val dao = AppDb.get(ctx).dao()
         val allF = dao.allFolders()
         val allD = dao.allDocs()
@@ -94,6 +97,7 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
 
                 for ((i, d) in docs.sortedBy { it.id }.withIndex()) {
                     progress("Mengekspor dokumen ${i + 1}/${docs.size}…")
+                    onCount(i, docs.size)
                     val parent = d.folderId?.let { paths[it] } ?: ""
                     val dp = (if (parent.isEmpty()) "" else "$parent/") + unique(parent, clean("dokumen_" + d.title))
                     val files = repo.pageFiles(d.id)

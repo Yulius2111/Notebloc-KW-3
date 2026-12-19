@@ -51,3 +51,10 @@ lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan an
 - **Ekspor/impor**: thumbnail pilihan masuk ke folder `thumbnail/` dokumen (`_doc_cover.jpg`) bersama `meta.json`
   (kunci `"cover"`), dan dipulihkan saat impor. Backup lama tanpa kunci ini tetap bisa diimpor.
 - Viewer: judul diperkecil (maks. 2 baris) supaya nama dokumen terbaca; tombol **Simpan PDF** dihapus (pakai Bagikan).
+
+## Versi 12 (zip v12)
+
+- **Ekspor**: bar kemajuan di dasar layar (ujung ke ujung) + teks "Perkiraan sisa: ±N menit", dan notifikasi
+  berjalan dengan bar kemajuan + perkiraan sisa waktu (selesai -> notifikasi "Ekspor selesai").
+- **Selama ekspor/impor layar terkunci**: sentuhan, geser (menu samping) dan tombol kembali diabaikan.
+- **Menu samping** (ikon 3 garis) lebarnya 300dp seperti Notebloc asli, tidak memenuhi seluruh layar.

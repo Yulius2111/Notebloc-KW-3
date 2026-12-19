@@ -11,6 +11,9 @@ import java.io.File
 
 enum class SortBy { NAME, DATE }
 
+/** Kemajuan ekspor: [frac] 0..1 dan perkiraan sisa waktu [eta] (teks). */
+data class ExportProg(val frac: Float, val eta: String)
+
 data class FolderItem(val f: FolderEntity, val docCount: Int, val size: Long)
 
 data class UiState(
@@ -39,6 +42,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val busy = MutableStateFlow(false)
     val busyText = MutableStateFlow("")
     val importReport = MutableStateFlow<String?>(null)
+    val exportProgress = MutableStateFlow<ExportProg?>(null)
     val showTrash = MutableStateFlow(false)
 
     // ---------- mode pilih (tahan item): kunci "f<id>" folder, "d<id>" dokumen ----------
@@ -222,23 +226,36 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             busy.value = true
             busyText.value = "Memulai ekspor…"
             ExportGuard.begin(app, name)
+            val t0 = System.currentTimeMillis()
+            exportProgress.value = ExportProg(0f, "Menghitung perkiraan waktu…")
             val only = pendingExport
             pendingExport = null
             try {
-                val r = repo.exportBackup(uri, only) { busyText.value = it; ExportGuard.stage(app, it) }
+                val r = repo.exportBackup(uri, only, { busyText.value = it; ExportGuard.stage(app, it) }) { done, total ->
+                    val frac = if (total > 0) done.toFloat() / total else 0f
+                    val eta = if (done < 1) "Menghitung perkiraan waktu…" else {
+                        val left = (System.currentTimeMillis() - t0) / done * (total - done) / 1000
+                        "Perkiraan sisa: " + (if (left < 60) "±${left.coerceAtLeast(1)} detik" else "±${(left + 30) / 60} menit")
+                    }
+                    exportProgress.value = ExportProg(frac, eta)
+                    ExportGuard.progress(app, done, total, eta)
+                }
                 ExportGuard.finish(app)
+                ExportGuard.done(app, name)
                 importReport.value = r.report(name)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // dibatalkan (mis. layar ditutup): penanda dibiarkan agar dilaporkan saat aplikasi dibuka lagi
                 throw e
             } catch (e: Throwable) {
                 ExportGuard.finish(app)
+                ExportGuard.cancelProgress(app)
                 // jangan tinggalkan ZIP setengah jadi
                 runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
                 importReport.value = "Ekspor gagal: ${e.message ?: e.javaClass.simpleName}\n\nBerkas ZIP yang belum lengkap sudah dibatalkan."
             } finally {
                 busy.value = false
                 busyText.value = ""
+                exportProgress.value = null
             }
         }
     }

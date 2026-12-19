@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,10 +114,28 @@ fun App(
         } else {
             HomeScreen(vm, onScan, onGallery, onImport, onExport, onShareMany)
         }
-        if (busy) Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = Color.White)
-                if (busyText.isNotBlank()) Text(busyText, color = Color.White, modifier = Modifier.padding(top = 12.dp))
+        if (busy) {
+            // selama sibuk: sentuhan, geseran (drawer) dan tombol kembali diblokir
+            BackHandler { }
+            val prog by vm.exportProgress.collectAsState()
+            Box(
+                Modifier.fillMaxSize().background(Color(0x99000000))
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(Modifier.padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Color.White)
+                    if (busyText.isNotBlank()) Text(
+                        busyText, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp)
+                    )
+                    prog?.let { Text(it.eta, color = Color.White, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp)) }
+                }
+                prog?.let {
+                    LinearProgressIndicator(
+                        progress = { it.frac }, color = Color.White, trackColor = Color(0x55FFFFFF),
+                        modifier = Modifier.fillMaxWidth().height(6.dp).align(Alignment.BottomCenter)
+                    )
+                }
             }
         }
         report?.let { msg ->
@@ -177,7 +196,7 @@ fun HomeScreen(
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
                 Text("Notebloc KW", Modifier.padding(horizontal = 28.dp, vertical = 24.dp), fontSize = 22.sp)
                 NavigationDrawerItem(
                     label = { Text("Impor backup (.nb-bak / .zip)") }, selected = false,

@@ -45,6 +45,62 @@ object ExportGuard {
             ".\n\nBerkas ZIP itu kemungkinan tidak lengkap atau rusak. Hapus berkas tersebut lalu ekspor ulang."
     }
 
+    private const val CH_PROG = "export_progress"
+    private const val PROG_ID = 4712
+
+    private fun canNotify(c: Context) = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun openApp(c: Context) = PendingIntent.getActivity(
+        c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun progChannel(nm: NotificationManagerCompat) = nm.createNotificationChannel(
+        NotificationChannelCompat.Builder(CH_PROG, NotificationManagerCompat.IMPORTANCE_LOW)
+            .setName("Kemajuan ekspor backup").build()
+    )
+
+    /** Notifikasi berjalan dengan bar kemajuan + perkiraan sisa waktu. */
+    @SuppressLint("MissingPermission")
+    fun progress(c: Context, done: Int, total: Int, eta: String) {
+        runCatching {
+            if (!canNotify(c)) return
+            val nm = NotificationManagerCompat.from(c)
+            progChannel(nm)
+            nm.notify(
+                PROG_ID,
+                NotificationCompat.Builder(c, CH_PROG)
+                    .setSmallIcon(android.R.drawable.stat_sys_upload)
+                    .setContentTitle("Mengekspor backup ${done}/${total}")
+                    .setContentText(eta)
+                    .setProgress(total.coerceAtLeast(1), done, false)
+                    .setOngoing(true).setOnlyAlertOnce(true)
+                    .setContentIntent(openApp(c))
+                    .build()
+            )
+        }
+    }
+
+    fun cancelProgress(c: Context) { runCatching { NotificationManagerCompat.from(c).cancel(PROG_ID) } }
+
+    @SuppressLint("MissingPermission")
+    fun done(c: Context, name: String) {
+        runCatching {
+            if (!canNotify(c)) { cancelProgress(c); return }
+            val nm = NotificationManagerCompat.from(c)
+            progChannel(nm)
+            nm.notify(
+                PROG_ID,
+                NotificationCompat.Builder(c, CH_PROG)
+                    .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                    .setContentTitle("Ekspor selesai")
+                    .setContentText(name)
+                    .setAutoCancel(true).setContentIntent(openApp(c))
+                    .build()
+            )
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun notify(c: Context, msg: String) {
         runCatching {
