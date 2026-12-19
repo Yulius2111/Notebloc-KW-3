@@ -1,5 +1,8 @@
 package com.kataklik.notebloc
 
+import android.graphics.PointF
+import androidx.compose.ui.platform.LocalContext
+import me.pqpo.smartcropperlib.view.CropImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +27,9 @@ import coil.compose.AsyncImage
 @Composable
 fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSave: () -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val engine = remember { AppSettings.cropEngine(ctx) }
+    val smartRef = remember { arrayOfNulls<CropImageView>(1) }
     var showAdjust by remember { mutableStateOf(s.brightness != 0f || s.contrast != 1f) }
     val white = Color.White
     val tealBtn = ButtonDefaults.buttonColors(containerColor = Teal)
@@ -63,7 +69,8 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                 }
                 s.busy -> CircularProgressIndicator(color = Color.Cyan)
                 s.phase == Phase.CROP -> s.source?.let { bmp ->
-                    EightPointCropView(bmp, s.corners, { s.corners = it }, Modifier.fillMaxSize())
+                    if (engine == CropEngine.FULL) SmartCropFull(bmp, { smartRef[0] = it }, Modifier.fillMaxSize())
+                    else EightPointCropView(bmp, s.corners, { s.corners = it }, Modifier.fillMaxSize())
                 }
                 s.phase == Phase.EDIT -> s.preview?.let { bmp ->
                     Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -115,13 +122,20 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                     OutlinedButton(onClick = { s.rotate() }, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Putar 90°", color = white, fontSize = 13.sp)
                     }
-                    OutlinedButton(onClick = { s.autoDetect() }, contentPadding = pad, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = {
+                        if (engine == CropEngine.FULL) s.source?.let { smartRef[0]?.setImageToCrop(it) } else s.autoDetect()
+                    }, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Auto-deteksi", color = white, fontSize = 13.sp)
                     }
                     OutlinedButton(onClick = { s.skip() }, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text(if (s.reEdit) "Batal" else "Lewati", color = white, fontSize = 13.sp)
                     }
-                    Button(onClick = { s.confirmCrop() }, colors = tealBtn, contentPadding = pad, modifier = Modifier.weight(1f)) {
+                    Button(onClick = {
+                        if (engine == CropEngine.FULL) smartRef[0]?.getCropPoints()?.let { p ->
+                            if (p.size == 4) s.corners = p.map { PointF(it.x.toFloat(), it.y.toFloat()) }
+                        }
+                        s.confirmCrop()
+                    }, colors = tealBtn, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Crop", fontSize = 13.sp)
                     }
                 }

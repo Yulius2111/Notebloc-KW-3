@@ -97,6 +97,8 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
 
     fun resultFiles(): List<File> = results.filterNotNull()
 
+    private fun detect(b: Bitmap): List<PointF> = SmartCropperBridge.detectFor(app, b)
+
     // ---------- alur per halaman ----------
 
     private fun work(block: suspend () -> Unit) {
@@ -116,7 +118,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         work {
             val loaded = withContext(Dispatchers.Default) {
                 runCatching { BitmapUtils.loadCorrectedBitmap(app, uri) }.getOrNull()
-                    ?.let { it to OpenCvProcessor.detectCorners(it) }
+                    ?.let { it to detect(it) }
             }
             if (loaded == null) {
                 if (reEdit) nextPendingOrReview() else { removeAt(i); advance() }
@@ -152,7 +154,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
         work {
             val (r, c) = withContext(Dispatchers.Default) {
                 val r = OpenCvExtra.rotate90(b, true)
-                r to OpenCvProcessor.detectCorners(r)
+                r to detect(r)
             }
             source = r; corners = c
         }
@@ -160,7 +162,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
 
     fun autoDetect() {
         val b = source ?: return
-        work { corners = withContext(Dispatchers.Default) { OpenCvProcessor.detectCorners(b) } }
+        work { corners = withContext(Dispatchers.Default) { detect(b) } }
     }
 
     fun confirmCrop() {
@@ -256,7 +258,7 @@ class ScanSession(private val app: Application, private val scope: CoroutineScop
                     val f = withContext(Dispatchers.Default) {
                         val bmp = runCatching { BitmapUtils.loadCorrectedBitmap(app, uri) }.getOrNull()
                             ?: return@withContext null
-                        val w = OpenCvProcessor.warpPerspective(bmp, OpenCvProcessor.detectCorners(bmp))
+                        val w = OpenCvProcessor.warpPerspective(bmp, detect(bmp))
                         bmp.recycle()
                         saveRendered(w).also { w.recycle() }
                     }

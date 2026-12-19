@@ -114,6 +114,7 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
     var menu by remember { mutableStateOf(false) }
     var dlg by remember { mutableStateOf<Dlg?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
+    var showSettings by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
 
@@ -144,11 +145,8 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
                 NavigationDrawerItem(
-                    label = { Text("Pengaturan — segera") }, selected = false,
-                    onClick = {
-                        scope.launch { drawer.close() }
-                        android.widget.Toast.makeText(ctx, "Pengaturan belum tersedia", android.widget.Toast.LENGTH_SHORT).show()
-                    },
+                    label = { Text("Pengaturan") }, selected = false,
+                    onClick = { scope.launch { drawer.close() }; showSettings = true },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
@@ -264,6 +262,31 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: 
             }
         }
     }
+    }
+
+    if (showSettings) {
+        var sel by remember { mutableStateOf(AppSettings.cropEngine(ctx)) }
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text("Mesin crop") },
+            text = {
+                Column {
+                    CropEngine.values().forEach { e ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { sel = e; AppSettings.setCropEngine(ctx, e) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = sel == e, onClick = { sel = e; AppSettings.setCropEngine(ctx, e) })
+                            Column(Modifier.padding(start = 8.dp)) {
+                                Text(e.label)
+                                Text(e.desc, fontSize = 12.sp, color = Color.Gray)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Tutup") } }
+        )
     }
 
     when (val d = dlg) {
