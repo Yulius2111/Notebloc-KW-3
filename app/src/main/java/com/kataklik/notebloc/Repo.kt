@@ -25,6 +25,10 @@ class Repo(private val ctx: Context) {
 
     fun docDir(id: Long) = File(ctx.filesDir, "docs/$id")
     fun firstPage(id: Long) = File(docDir(id), "p001.jpg")
+    fun cover(id: Long): File = File(docDir(id), "t001.jpg").takeIf { it.exists() } ?: firstPage(id)
+    suspend fun pagesOf(id: Long): List<PageEntity> = dao.pagesOf(id)
+    suspend fun importBackup(uri: Uri, progress: (String) -> Unit): ImportResult =
+        NbBakImporter(ctx, AppDb.get(ctx), this).run(uri, progress)
     fun pageFiles(id: Long): List<File> =
         docDir(id).listFiles { f -> Regex("p\\d{3}\\.jpg").matches(f.name) }?.sortedBy { it.name } ?: emptyList()
 
@@ -52,6 +56,7 @@ class Repo(private val ctx: Context) {
 
     suspend fun deleteDoc(d: DocumentEntity) = withContext(Dispatchers.IO) {
         docDir(d.id).deleteRecursively()
+        dao.deletePages(listOf(d.id))
         dao.deleteDocs(listOf(d.id))
     }
 
@@ -59,6 +64,7 @@ class Repo(private val ctx: Context) {
         val ids = listOf(id) + descendantIds(dao.allFolders(), id)
         val docs = dao.allDocs().filter { it.folderId in ids }
         docs.forEach { docDir(it.id).deleteRecursively() }
+        dao.deletePages(docs.map { it.id })
         dao.deleteDocs(docs.map { it.id })
         dao.deleteFolders(ids)
     }

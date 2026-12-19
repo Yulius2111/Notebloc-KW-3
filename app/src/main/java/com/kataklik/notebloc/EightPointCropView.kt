@@ -10,90 +10,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-
-/** Gambar abu-abu kecil untuk mendeteksi tepi kertas saat garis digeser (magnet). */
-private class EdgeMap(bitmap: Bitmap) {
-    val gs: Float
-    val w: Int
-    val h: Int
-    private val gray: IntArray
-
-    init {
-        gs = min(1f, 640f / max(bitmap.width, bitmap.height))
-        w = max(1, (bitmap.width * gs).toInt())
-        h = max(1, (bitmap.height * gs).toInt())
-        val small = Bitmap.createScaledBitmap(bitmap, w, h, true)
-        val px = IntArray(w * h)
-        small.getPixels(px, 0, w, 0, 0, w, h)
-        gray = IntArray(w * h) {
-            val c = px[it]
-            (((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114) / 1000
-        }
-        if (small !== bitmap) small.recycle()
-    }
-
-    /** Sampel abu-abu di koordinat bitmap asli (bilinear). Di luar gambar = -1. */
-    fun sample(x: Float, y: Float): Float {
-        val fx = x * gs - 0.5f
-        val fy = y * gs - 0.5f
-        if (fx < 0f || fy < 0f || fx > w - 1f || fy > h - 1f) return -1f
-        val x0 = fx.toInt(); val y0 = fy.toInt()
-        val x1 = min(x0 + 1, w - 1); val y1 = min(y0 + 1, h - 1)
-        val ax = fx - x0; val ay = fy - y0
-        val top = gray[y0 * w + x0] * (1 - ax) + gray[y0 * w + x1] * ax
-        val bot = gray[y1 * w + x0] * (1 - ax) + gray[y1 * w + x1] * ax
-        return top * (1 - ay) + bot * ay
-    }
-
-    /**
-     * Cari offset (satuan piksel bitmap asli) sepanjang normal (nx,ny) dari garis a-b
-     * yang paling mirip tepi kertas, dalam rentang +-radius dari [raw]. null bila tak ada.
-     */
-    fun findEdge(a: PointF, b: PointF, nx: Float, ny: Float, raw: Float, radius: Float): Float? {
-        val len = hypot(b.x - a.x, b.y - a.y)
-        if (len < 20f) return null
-        val samples = 28
-        val step = 1f / gs                       // 1 piksel gambar kecil
-        val half = 2.5f / gs                     // baseline gradien
-        val n = (radius / step).toInt()
-        var bestScore = 0f
-        var bestOff: Float? = null
-        for (k in -n..n) {
-            val off = raw + k * step
-            var sum = 0f; var cnt = 0
-            for (i in 0 until samples) {
-                val t = 0.1f + 0.8f * i / (samples - 1)      // abaikan ujung (dekat sudut)
-                val px = a.x + (b.x - a.x) * t + nx * off
-                val py = a.y + (b.y - a.y) * t + ny * off
-                val g1 = sample(px + nx * half, py + ny * half)
-                val g0 = sample(px - nx * half, py - ny * half)
-                if (g1 < 0f || g0 < 0f) continue
-                sum += g1 - g0; cnt++
-            }
-            if (cnt < samples / 2) continue
-            // gradien bertanda: tepi kertas konsisten sepanjang garis, garis teks saling meniadakan
-            val strength = abs(sum / cnt)
-            val score = strength * (1f - 0.5f * abs(k * step) / radius)
-            if (strength >= 10f && score > bestScore) { bestScore = score; bestOff = off }
-        }
-        return bestOff
-    }
-}
+import kotlin.math.roundToInt
 
 private fun lineIntersect(p: PointF, d: PointF, q: PointF, e: PointF): PointF? {
     val den = d.x * e.y - d.y * e.x
@@ -117,12 +58,18 @@ fun EightPointCropView(
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-    val edgeMap = remember(bitmap) { EdgeMap(bitmap) }
+    // Pindai global SEKALI di latar; selama menggeser hanya membandingkan dengan hasilnya.
+    val snapData by produceState(PaperLines.EMPTY, bitmap) {
+        value = withContext(Dispatchers.Default) { PaperLines.detect(bitmap) }
+    }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current.density
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var corners by remember(initialCorners) { mutableStateOf(initialCorners) }
     var activeHandle by remember { mutableIntStateOf(-1) }
+    // kaca pembesar: titik fokus (koordinat bitmap) dan sisi tampil
+    var loupeFocus by remember { mutableStateOf<PointF?>(null) }
+    var loupeAtRight by remember { mutableStateOf(true) }
 
     val scale = remember(viewSize, bitmap) {
         if (viewSize.width == 0 || viewSize.height == 0) 1f
@@ -153,23 +100,25 @@ fun EightPointCropView(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(scale, offsetX, offsetY) {
-                    // keadaan satu kali drag
                     var startCorners: List<PointF> = emptyList()
-                    var total = Offset.Zero          // total geser (piksel layar) sejak sentuh
-                    var snapped = false
+                    var total = Offset.Zero
+                    var snapLine: PaperLines.Line? = null     // garis yang sedang "menahan"
+                    var snapPt: PointF? = null                // titik potong yang sedang "menahan"
 
-                    /** Geser garis tepi [e] (0..3 = sisi c[e]->c[e+1]) sejauh d sepanjang normalnya,
-                     *  tetap sejajar; sudut ikut menggeser di sepanjang sisi tetangga. */
-                    fun moveEdge(e: Int, d: Float, n: PointF): List<PointF>? {
+                    fun updateLoupe(focus: PointF) {
+                        loupeFocus = focus
+                        val sx = focus.x * scale + offsetX
+                        // jari di kiri -> kaca di kanan atas, dan sebaliknya
+                        loupeAtRight = sx < viewSize.width / 2f
+                    }
+
+                    /** Garis baru (titik lp, arah ld) untuk sisi e; sudut = potongan dgn sisi tetangga. */
+                    fun moveEdge(e: Int, lp: PointF, ld: PointF): List<PointF>? {
                         val c = startCorners
                         val i0 = e; val i1 = (e + 1) % 4
                         val prev = c[(e + 3) % 4]; val next = c[(e + 2) % 4]
-                        val a = PointF(c[i0].x + n.x * d, c[i0].y + n.y * d)
-                        val dir = PointF(c[i1].x - c[i0].x, c[i1].y - c[i0].y)
-                        val p0 = lineIntersect(a, dir, prev, PointF(c[i0].x - prev.x, c[i0].y - prev.y))
-                            ?: PointF(c[i0].x + n.x * d, c[i0].y + n.y * d)
-                        val p1 = lineIntersect(a, dir, next, PointF(c[i1].x - next.x, c[i1].y - next.y))
-                            ?: PointF(c[i1].x + n.x * d, c[i1].y + n.y * d)
+                        val p0 = lineIntersect(lp, ld, prev, PointF(c[i0].x - prev.x, c[i0].y - prev.y)) ?: return null
+                        val p1 = lineIntersect(lp, ld, next, PointF(c[i1].x - next.x, c[i1].y - next.y)) ?: return null
                         if (!inside(p0) || !inside(p1)) return null
                         val out = c.toMutableList()
                         out[i0] = p0; out[i1] = p1
@@ -181,8 +130,7 @@ fun EightPointCropView(
                             val cPts = corners.map { toScreen(it) }
                             startCorners = corners
                             total = Offset.Zero
-                            snapped = false
-                            // 1) sudut (prioritas), 2) garis tepi di sepanjang sisinya
+                            snapLine = null; snapPt = null
                             var hit = cPts.indexOfFirst { hypot(it.x - touch.x, it.y - touch.y) < 60f }
                             if (hit == -1) {
                                 var best = 56f
@@ -192,53 +140,114 @@ fun EightPointCropView(
                                 }
                             }
                             activeHandle = hit
+                            if (hit in 0..3) updateLoupe(corners[hit])
+                            else if (hit >= 4) {
+                                val a = corners[hit - 4]; val b = corners[(hit - 3) % 4]
+                                updateLoupe(PointF((a.x + b.x) / 2f, (a.y + b.y) / 2f))
+                            }
                         },
-                        onDragEnd = { activeHandle = -1 },
-                        onDragCancel = { activeHandle = -1 },
+                        onDragEnd = { activeHandle = -1; loupeFocus = null },
+                        onDragCancel = { activeHandle = -1; loupeFocus = null },
                         onDrag = { change, dragAmount ->
                             if (activeHandle == -1) return@detectDragGestures
                             change.consume()
                             total += dragAmount
                             val dx = total.x / scale
                             val dy = total.y / scale
+                            val cap = 12f * density / scale      // mulai menempel
+                            val rel = 22f * density / scale      // baru lepas bila ditarik sejauh ini
 
+                            // ---------- sudut: bebas, menempel ke titik potong garis kertas ----------
                             if (activeHandle in 0..3) {
                                 val s0 = startCorners[activeHandle]
+                                val tx = s0.x + dx; val ty = s0.y + dy
+                                var chosen: PointF? = null
+                                val held = snapPt
+                                if (held != null && hypot(held.x - tx, held.y - ty) < rel) chosen = held
+                                if (chosen == null) {
+                                    var bd = cap
+                                    for (p in snapData.corners) {
+                                        val dd = hypot(p.x - tx, p.y - ty)
+                                        if (dd < bd) { bd = dd; chosen = p }
+                                    }
+                                }
+                                if (chosen != null && chosen !== held) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                snapPt = chosen
+                                val c = chosen
+                                val np = if (c != null) PointF(c.x, c.y) else clampBitmap(tx, ty)
                                 val updated = startCorners.toMutableList()
-                                updated[activeHandle] = clampBitmap(s0.x + dx, s0.y + dy)
+                                updated[activeHandle] = np
                                 corners = updated
                                 onCornersChanged(updated)
+                                updateLoupe(np)
                                 return@detectDragGestures
                             }
 
+                            // ---------- garis tepi: tetap lurus, menempel ke tepi kertas ----------
                             val e = activeHandle - 4
-                            val c = startCorners
-                            val a = c[e]; val b = c[(e + 1) % 4]
+                            val c0 = startCorners
+                            val a = c0[e]; val b = c0[(e + 1) % 4]
                             val len = hypot(b.x - a.x, b.y - a.y)
                             if (len < 1f) return@detectDragGestures
-                            // normal sisi (menunjuk keluar-masuk), hanya komponen ini yang dipakai
-                            var n = PointF(-(b.y - a.y) / len, (b.x - a.x) / len)
-                            val cx = c.sumOf { it.x.toDouble() }.toFloat() / 4f
-                            val cy = c.sumOf { it.y.toDouble() }.toFloat() / 4f
+                            val ex = (b.x - a.x) / len; val ey = (b.y - a.y) / len
+                            var n = PointF(-ey, ex)
+                            val cx = c0.sumOf { it.x.toDouble() }.toFloat() / 4f
+                            val cy = c0.sumOf { it.y.toDouble() }.toFloat() / 4f
                             if (n.x * (a.x - cx) + n.y * (a.y - cy) < 0f) n = PointF(-n.x, -n.y)
-
                             val raw = dx * n.x + dy * n.y
-                            // magnet ke tepi kertas: tarik sebentar, lepas bila ditarik cukup jauh
-                            val radius = 22f * density / scale
-                            var target = raw
-                            val hit = edgeMap.findEdge(a, b, n.x, n.y, raw, radius)
-                            if (hit != null) target = hit
-                            if ((hit != null) != snapped) {
-                                snapped = hit != null
-                                if (snapped) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val mx = (a.x + b.x) / 2f; val my = (a.y + b.y) / 2f
+
+                            // offset sepanjang normal agar sisi menempel di garis L (null bila tak sejajar)
+                            fun offsetFor(l: PaperLines.Line): Float? {
+                                if (abs(ex * l.dy - ey * l.dx) > 0.14f) return null     // maks ~8 derajat
+                                val den = n.x * l.dy - n.y * l.dx
+                                if (abs(den) < 0.5f) return null
+                                return ((l.px - mx) * l.dy - (l.py - my) * l.dx) / den
                             }
 
-                            // jika keluar gambar, kecilkan geseran sampai muat
-                            var d = target
-                            var res = moveEdge(e, d, n)
-                            var tries = 0
-                            while (res == null && tries < 10) { d *= 0.7f; res = moveEdge(e, d, n); tries++ }
-                            if (res != null) { corners = res; onCornersChanged(res) }
+                            var chosen: PaperLines.Line? = null
+                            val held = snapLine
+                            if (held != null) {
+                                val o = offsetFor(held)
+                                if (o != null && abs(o - raw) < rel) chosen = held
+                            }
+                            if (chosen == null) {
+                                var bd = cap
+                                for (l in snapData.lines) {
+                                    val o = offsetFor(l) ?: continue
+                                    if (abs(o - raw) < bd) { bd = abs(o - raw); chosen = l }
+                                }
+                            }
+
+                            var res: List<PointF>? = null
+                            val ch = chosen
+                            if (ch != null) {
+                                // sisi dipasang tepat di atas garis kertas (ikut miring bila kertas miring)
+                                res = moveEdge(e, PointF(ch.px, ch.py), PointF(ch.dx, ch.dy))
+                            }
+                            if (res == null) {
+                                chosen = null
+                                var d = raw
+                                var tries = 0
+                                val dir = PointF(b.x - a.x, b.y - a.y)
+                                while (res == null && tries < 10) {
+                                    res = moveEdge(e, PointF(a.x + n.x * d, a.y + n.y * d), dir)
+                                    if (res == null) d *= 0.7f
+                                    tries++
+                                }
+                            }
+                            if (chosen != null && chosen !== held) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            snapLine = chosen
+                            if (res != null) {
+                                corners = res
+                                onCornersChanged(res)
+                                val p = res[e]; val q = res[(e + 1) % 4]
+                                updateLoupe(PointF((p.x + q.x) / 2f, (p.y + q.y) / 2f))
+                            }
                         }
                     )
                 }
@@ -270,6 +279,45 @@ fun EightPointCropView(
                 val on = activeHandle == 4 + i
                 drawCircle(if (on) Color(0xFF00E676) else Color(0xFFFFAB00), radius = 18f, center = pt)
                 drawCircle(Color.White, radius = 10f, center = pt)
+            }
+
+            // ---------- kaca pembesar ----------
+            val f = loupeFocus
+            if (f != null) {
+                val r = 62.dp.toPx()
+                val margin = 12.dp.toPx()
+                val lcx = if (loupeAtRight) size.width - r - margin else r + margin
+                val lcy = r + margin
+                val k = scale * 2.5f                      // piksel bitmap -> piksel kaca
+                val circle = Path().apply { addOval(Rect(Offset(lcx, lcy), r)) }
+                clipPath(circle) {
+                    drawRect(Color.Black, topLeft = Offset(lcx - r, lcy - r), size = androidx.compose.ui.geometry.Size(2 * r, 2 * r))
+                    val half = r / k
+                    val sx0 = max(0f, f.x - half); val sy0 = max(0f, f.y - half)
+                    val sx1 = min(bitmap.width.toFloat(), f.x + half); val sy1 = min(bitmap.height.toFloat(), f.y + half)
+                    val ix0 = floor(sx0).toInt(); val iy0 = floor(sy0).toInt()
+                    val iw = ceil(sx1).toInt() - ix0; val ih = ceil(sy1).toInt() - iy0
+                    if (iw > 0 && ih > 0) {
+                        drawImage(
+                            imageBitmap,
+                            srcOffset = IntOffset(ix0, iy0), srcSize = IntSize(iw, ih),
+                            dstOffset = IntOffset((lcx + (ix0 - f.x) * k).roundToInt(), (lcy + (iy0 - f.y) * k).roundToInt()),
+                            dstSize = IntSize((iw * k).roundToInt(), (ih * k).roundToInt()),
+                            filterQuality = FilterQuality.Low
+                        )
+                    }
+                    fun lp(p: PointF) = Offset(lcx + (p.x - f.x) * k, lcy + (p.y - f.y) * k)
+                    val q = Path().apply {
+                        val l0 = lp(corners[0]); moveTo(l0.x, l0.y)
+                        for (i in 1..3) { val l = lp(corners[i]); lineTo(l.x, l.y) }
+                        close()
+                    }
+                    drawPath(q, Color(0xFF00E5FF), style = Stroke(width = 3f))
+                    val green = Color(0xFF2E7D32)
+                    drawLine(green, Offset(lcx - r, lcy), Offset(lcx + r, lcy), strokeWidth = 2f)
+                    drawLine(green, Offset(lcx, lcy - r), Offset(lcx, lcy + r), strokeWidth = 2f)
+                }
+                drawCircle(Color(0xFFDDDDDD), radius = r, center = Offset(lcx, lcy), style = Stroke(width = 6f))
             }
         }
     }

@@ -32,6 +32,11 @@ class MainActivity : ComponentActivity() {
         if (ok && f != null && f.length() > 0) vm.scan.start(listOf(Uri.fromFile(f))) else f?.delete()
     }
 
+    // Impor backup Notebloc (.nb-bak): tipe MIME tidak dikenal, jadi semua berkas ditampilkan
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importBackup(uri)
+    }
+
     private val savePdfLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val d = vm.pdfTarget
         if (uri != null && d != null) lifecycleScope.launch {
@@ -49,7 +54,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = lightColorScheme(primary = Teal)) {
                 App(
                     vm, onScan = ::takePhoto, onGallery = ::pickImages,
-                    onShare = ::sharePdf, onSavePdf = ::savePdf
+                    onShare = ::sharePdf, onSavePdf = ::savePdf,
+                    onImport = { importLauncher.launch(arrayOf("*/*")) }
                 )
             }
         }

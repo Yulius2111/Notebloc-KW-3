@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -67,11 +69,14 @@ sealed interface Dlg {
 @Composable
 fun App(
     vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit,
-    onShare: (DocumentEntity) -> Unit, onSavePdf: (DocumentEntity) -> Unit
+    onShare: (DocumentEntity) -> Unit, onSavePdf: (DocumentEntity) -> Unit,
+    onImport: () -> Unit
 ) {
     val openId by vm.openDocId.collectAsState()
     val st by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
+    val busyText by vm.busyText.collectAsState()
+    val report by vm.importReport.collectAsState()
     val doc = st.allDocs.find { it.id == openId }
     Box(Modifier.fillMaxSize()) {
         if (vm.scan.active) {
@@ -80,31 +85,75 @@ fun App(
             BackHandler { vm.openDocId.value = null }
             ViewerScreen(vm, doc, onBack = { vm.openDocId.value = null }, onShare = { onShare(doc) }, onSavePdf = { onSavePdf(doc) })
         } else {
-            HomeScreen(vm, onScan, onGallery)
+            HomeScreen(vm, onScan, onGallery, onImport)
         }
         if (busy) Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color.White)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White)
+                if (busyText.isNotBlank()) Text(busyText, color = Color.White, modifier = Modifier.padding(top = 12.dp))
+            }
+        }
+        report?.let { msg ->
+            AlertDialog(
+                onDismissRequest = { vm.importReport.value = null },
+                title = { Text("Impor backup") },
+                text = { Text(msg) },
+                confirmButton = { TextButton(onClick = { vm.importReport.value = null }) { Text("OK") } }
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit) {
+fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit, onImport: () -> Unit) {
     val st by vm.state.collectAsState()
     val grid by vm.grid.collectAsState()
     val query by vm.query.collectAsState()
     var searching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var dlg by remember { mutableStateOf<Dlg?>(null) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
     BackHandler(enabled = searching || st.folderId != null) {
         if (searching) { searching = false; vm.query.value = "" } else vm.up()
     }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
 
     val title = if (st.folderId == null) "Dokumen Saya (${st.total})" else st.path.lastOrNull()?.name ?: "Dokumen Saya"
     val white = Color.White
 
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text("Notebloc KW", Modifier.padding(horizontal = 28.dp, vertical = 24.dp), fontSize = 22.sp)
+                NavigationDrawerItem(
+                    label = { Text("Impor backup (.nb-bak / .zip)") }, selected = false,
+                    onClick = { scope.launch { drawer.close() }; onImport() },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Ekspor (ZIP) — segera") }, selected = false,
+                    onClick = {
+                        scope.launch { drawer.close() }
+                        android.widget.Toast.makeText(ctx, "Ekspor belum tersedia, fokus impor dulu", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Pengaturan — segera") }, selected = false,
+                    onClick = {
+                        scope.launch { drawer.close() }
+                        android.widget.Toast.makeText(ctx, "Pengaturan belum tersedia", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+        }
+    ) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -115,6 +164,8 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit) {
                 navigationIcon = {
                     if (st.folderId != null) IconButton(onClick = { vm.up() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali")
+                    } else IconButton(onClick = { scope.launch { drawer.open() } }) {
+                        Icon(Icons.Default.Menu, "Menu")
                     }
                 },
                 title = {
@@ -195,7 +246,7 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit) {
                         grid = grid,
                         thumb = {
                             AsyncImage(
-                                model = vm.repo.firstPage(d.id), contentDescription = null,
+                                model = vm.repo.cover(d.id), contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize().border(1.dp, Color.LightGray)
                             )
@@ -212,6 +263,7 @@ fun HomeScreen(vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit) {
                 }
             }
         }
+    }
     }
 
     when (val d = dlg) {
@@ -378,6 +430,8 @@ fun ConfirmDialog(msg: String, onDismiss: () -> Unit, onOk: () -> Unit) {
 fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: () -> Unit, onSavePdf: () -> Unit) {
     val pages = remember(doc.id, doc.pageCount) { vm.repo.pageFiles(doc.id) }
     val pager = rememberPagerState { pages.size }
+    val meta by produceState(emptyList<PageEntity>(), doc.id) { value = vm.repo.pagesOf(doc.id) }
+    val cur = meta.getOrNull(pager.currentPage)
     Scaffold(topBar = {
         TopAppBar(
             colors = TopAppBarDefaults.topAppBarColors(
@@ -398,6 +452,15 @@ fun ViewerScreen(vm: MainVM, doc: DocumentEntity, onBack: () -> Unit, onShare: (
                     model = pages[i], contentDescription = null,
                     contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()
                 )
+            }
+            if (cur != null && (cur.title.isNotBlank() || cur.note.isNotBlank())) Surface(
+                Modifier.align(Alignment.TopCenter).padding(12.dp),
+                color = Color(0x99000000), shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    if (cur.title.isNotBlank()) Text(cur.title, color = Color.White, fontSize = 16.sp)
+                    if (cur.note.isNotBlank()) Text(cur.note, color = Color(0xFFDDDDDD), fontSize = 13.sp)
+                }
             }
             Surface(
                 Modifier.align(Alignment.BottomCenter).padding(24.dp),

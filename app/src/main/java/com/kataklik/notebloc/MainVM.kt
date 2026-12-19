@@ -34,6 +34,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     val grid = MutableStateFlow(false)
     val openDocId = MutableStateFlow<Long?>(null)
     val busy = MutableStateFlow(false)
+    val busyText = MutableStateFlow("")
+    val importReport = MutableStateFlow<String?>(null)
 
     val state: StateFlow<UiState> =
         combine(repo.folders, repo.docs, currentId, query, sort) { fs, ds, cur, q, so -> build(fs, ds, cur, q, so) }
@@ -89,6 +91,23 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 repo.saveScan(files.map { Uri.fromFile(it) }, null, currentId.value)
                 scan.discard()
             } finally { busy.value = false }
+        }
+    }
+
+    /** Impor backup Notebloc (.nb-bak); hasil/galat muncul sebagai dialog lewat importReport. */
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            busy.value = true
+            busyText.value = "Memulai impor…"
+            try {
+                val r = repo.importBackup(uri) { busyText.value = it }
+                importReport.value = r.report()
+            } catch (e: Throwable) {
+                importReport.value = "Impor gagal: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy.value = false
+                busyText.value = ""
+            }
         }
     }
 }
