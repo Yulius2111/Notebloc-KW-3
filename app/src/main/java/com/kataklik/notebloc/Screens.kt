@@ -296,53 +296,22 @@ fun HomeScreen(
                             .padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
-                NavigationDrawerItem(
-                    label = { Text("Impor backup (.nb-bak / .zip)") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; onImport() },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text("Ekspor (ZIP)") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; vm.pendingExport = null; onExport() },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text("Tempat sampah" + if (trashN > 0) " ($trashN)" else "") }, selected = false,
-                    icon = { Icon(Icons.Default.Delete, null) },
-                    onClick = { scope.launch { drawer.close() }; vm.showTrash.value = true },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text("Pengaturan") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; dlg = Dlg.Settings },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
+                DrawerRow(LIco.IMPORT, "Impor backup (.nb-bak / .zip)") { scope.launch { drawer.close() }; onImport() }
+                DrawerRow(LIco.EXPORT, "Ekspor (ZIP)") { scope.launch { drawer.close() }; vm.pendingExport = null; onExport() }
+                DrawerRow(LIco.TRASH, "Tempat sampah" + if (trashN > 0) " ($trashN)" else "") { scope.launch { drawer.close() }; vm.showTrash.value = true }
+                DrawerRow(LIco.SLIDERS, "Pengaturan") { scope.launch { drawer.close() }; dlg = Dlg.Settings }
+                HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 8.dp), thickness = 0.5.dp)
                 Text(
                     "Backup management", color = Color.Gray, fontSize = 13.sp,
                     modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp)
                 )
-                NavigationDrawerItem(
-                    label = { Text("Peran perangkat: " + if (role == DriveRole.ADMIN) "Admin" else "Client") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; dlg = Dlg.DriveRoleDlg },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text("Restore dari Google Drive") }, selected = false,
-                    onClick = { scope.launch { drawer.close() }; startDrive(DriveAction.RESTORE) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                NavigationDrawerItem(
-                    label = {
-                        Text(
-                            "Kosongkan folder Dihapus (Drive)",
-                            color = if (role == DriveRole.ADMIN) Color.Unspecified else Color.Gray
-                        )
-                    },
-                    selected = false,
-                    onClick = { scope.launch { drawer.close() }; startDrive(DriveAction.EMPTY) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+                DrawerRow(LIco.USER, "Peran perangkat: " + if (role == DriveRole.ADMIN) "Admin" else "Client") {
+                    scope.launch { drawer.close() }; dlg = Dlg.DriveRoleDlg
+                }
+                DrawerRow(LIco.CLOUD_DOWN, "Restore dari Google Drive") { scope.launch { drawer.close() }; startDrive(DriveAction.RESTORE) }
+                DrawerRow(LIco.TRASH, "Kosongkan folder Dihapus (Drive)", danger = role == DriveRole.ADMIN, dim = role != DriveRole.ADMIN) {
+                    scope.launch { drawer.close() }; startDrive(DriveAction.EMPTY)
+                }
                 }
                 Text(
                     "Versi " + AppSettings.versionText(ctx), color = Color.Gray, fontSize = 12.sp,
@@ -515,17 +484,18 @@ fun HomeScreen(
                     Box {
                         BarBtn(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu lain", tint = Teal) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Folder baru") }, onClick = { menu = false; dlg = Dlg.NewFolder })
-                            DropdownMenuItem(text = { Text("Urutkan: nama") }, onClick = { menu = false; vm.setSort(SortBy.NAME) })
-                            DropdownMenuItem(text = { Text("Urutkan: tanggal") }, onClick = { menu = false; vm.setSort(SortBy.DATE) })
-                            DropdownMenuItem(text = { Text("Urutkan: manual (tahan & geser)") }, onClick = { menu = false; vm.setSort(SortBy.MANUAL) })
-                            DropdownMenuItem(
-                                text = { Text(if (grid) "Tampilan daftar" else "Tampilan grid") },
-                                onClick = { menu = false; vm.grid.value = !grid }
-                            )
+                            MenuRow(LIco.FOLDER_PLUS, "Folder baru") { menu = false; dlg = Dlg.NewFolder }
+                            MenuDivider()
+                            MenuRow(LIco.SORT_BARS, "Urutkan: nama") { menu = false; vm.setSort(SortBy.NAME) }
+                            MenuDivider()
+                            MenuRow(LIco.CALENDAR, "Urutkan: tanggal") { menu = false; vm.setSort(SortBy.DATE) }
+                            MenuDivider()
+                            MenuRow(LIco.UPDOWN, "Urutkan: manual (tahan & geser)") { menu = false; vm.setSort(SortBy.MANUAL) }
+                            MenuDivider()
+                            MenuRow(if (grid) LIco.LIST else LIco.GRID, if (grid) "Tampilan daftar" else "Tampilan grid") { menu = false; vm.grid.value = !grid }
                             if (role == DriveRole.ADMIN) {
-                                HorizontalDivider()
-                                DropdownMenuItem(text = { Text("Backup ke Google Drive") }, onClick = { menu = false; startDrive(DriveAction.BACKUP) })
+                                MenuDivider()
+                                MenuRow(LIco.CLOUD_UP, "Backup ke Google Drive") { menu = false; startDrive(DriveAction.BACKUP) }
                             }
                         }
                     }
@@ -630,7 +600,10 @@ fun Cell(
         Box {
             IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Opsi") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                actions.forEach { (l, a) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; a() }) }
+                actions.forEachIndexed { i, (l, a) ->
+                    if (i > 0) MenuDivider()
+                    MenuRow(iconForAction(l), l, danger = l == "Hapus") { open = false; a() }
+                }
             }
         }
     } }
@@ -1097,8 +1070,8 @@ private fun SelectionBar(
         Box {
             Item("Lainnya", { Icon(Icons.Default.MoreVert, null, tint = Color.White) }) { more = true }
             DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                if (single) DropdownMenuItem(text = { Text("Ganti nama") }, onClick = { more = false; onRename() })
-                DropdownMenuItem(text = { Text("Ekspor (ZIP)") }, onClick = { more = false; onExport() })
+                if (single) { MenuRow(LIco.PENCIL, "Ganti nama") { more = false; onRename() }; MenuDivider() }
+                MenuRow(LIco.EXPORT, "Ekspor (ZIP)") { more = false; onExport() }
             }
         }
     }
