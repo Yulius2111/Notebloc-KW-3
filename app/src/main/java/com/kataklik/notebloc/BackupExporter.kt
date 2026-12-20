@@ -80,7 +80,9 @@ class BackupExporter(private val ctx: Context, private val repo: Repo) {
                 z.setLevel(1)
                 for (f in folders.sortedBy { it.id }) {
                     val p = paths[f.id] ?: continue
-                    z.putNextEntry(ZipEntry("$p/")); z.closeEntry()
+                    val fe = ZipEntry("$p/")
+                    fe.extra = FolderColorZip.extra(f.color)
+                    z.putNextEntry(fe); z.closeEntry()
                 }
                 for ((i, d) in docs.sortedBy { it.id }.withIndex()) {
                     progress("Mengekspor dokumen ${i + 1}/${docs.size}…")

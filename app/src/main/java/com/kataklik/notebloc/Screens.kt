@@ -88,8 +88,9 @@ sealed interface Dlg {
 fun App(
     vm: MainVM, onScan: () -> Unit, onGallery: () -> Unit,
     onShare: (DocumentEntity) -> Unit, onShareMany: (List<DocumentEntity>) -> Unit,
-    onImport: () -> Unit, onExport: () -> Unit
+    onImport: () -> Unit, onExport: () -> Unit, onSystemCamera: () -> Unit = {}
 ) {
+    val cameraOpen by vm.cameraOpen.collectAsState()
     val openId by vm.openDocId.collectAsState()
     val st by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -120,6 +121,12 @@ fun App(
                 Text("Merapikan berkas (nama asli, catatan, thumbnail)…", color = Color.Gray, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 32.dp))
             }
+        } else if (cameraOpen) {
+            CameraScreen(
+                onDone = { uris -> vm.cameraOpen.value = false; if (uris.isNotEmpty()) vm.scan.start(uris) },
+                onCancel = { vm.cameraOpen.value = false },
+                onFallback = { vm.cameraOpen.value = false; onSystemCamera() }
+            )
         } else if (vm.scan.active) {
             ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
         } else if (rsv != null) {

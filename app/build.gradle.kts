@@ -13,8 +13,8 @@ android {
         applicationId = "com.kataklik.notebloc"
         minSdk = 24
         targetSdk = 34
-        versionCode = 28
-        versionName = "28"
+        versionCode = 30
+        versionName = "30"
         ndk { abiFilters += listOf("arm64-v8a") }   // hanya 64-bit ARM: APK kecil
     }
 
@@ -60,6 +60,11 @@ dependencies {
 
     implementation("org.opencv:opencv:4.9.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    // Kamera dalam aplikasi (satu / banyak foto, flash)
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     // OCR offline (model Latin ter-bundle: Inggris + Indonesia), BUKAN versi Google Play Services

@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
@@ -21,8 +20,8 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private val vm: MainVM by viewModels()
 
-    // Galeri: pilih banyak foto sekaligus -> masuk antrean bulk
-    private val pickLauncher = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+    // Galeri: pilih banyak foto lewat file manager bawaan (langsung terbuka di "Recent") -> masuk antrean bulk
+    private val pickLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.scan.start(uris)
     }
 
@@ -71,7 +70,8 @@ class MainActivity : ComponentActivity() {
                     vm, onScan = ::takePhoto, onGallery = ::pickImages,
                     onShare = ::sharePdf, onShareMany = ::sharePdfs,
                     onImport = { importLauncher.launch(arrayOf("*/*")) },
-                    onExport = ::startExport
+                    onExport = ::startExport,
+                    onSystemCamera = ::takePhotoSystem
                 )
             }
         }
@@ -82,7 +82,18 @@ class MainActivity : ComponentActivity() {
         vm.pendingCamera?.let { outState.putString("cam", it.path) }
     }
 
+    // Izin kamera: diminta saat pertama kali membuka kamera dalam aplikasi; ditolak = pakai kamera bawaan HP
+    private val camPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) vm.cameraOpen.value = true else takePhotoSystem()
+    }
+
     private fun takePhoto() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            vm.cameraOpen.value = true
+        else camPermLauncher.launch(android.Manifest.permission.CAMERA)
+    }
+
+    private fun takePhotoSystem() {
         val dir = File(cacheDir, "camera").apply { mkdirs() }
         val f = File(dir, "IMG_${System.currentTimeMillis()}.jpg")
         vm.pendingCamera = f
@@ -95,7 +106,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pickImages() {
-        pickLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        pickLauncher.launch(arrayOf("image/*"))
     }
 
     private fun sharePdfs(docs: List<DocumentEntity>) {

@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Rename manager: mode suara (pengenal suara Google) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Kamera dalam aplikasi; bila ditolak, dipakai aplikasi kamera bawaan -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>

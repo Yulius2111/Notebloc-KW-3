@@ -73,6 +73,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val exportProgress = MutableStateFlow<ExportProg?>(null)
     val showTrash = MutableStateFlow(false)
     val renameScope = MutableStateFlow<RenameScope?>(null)
+    /** Kamera dalam aplikasi sedang terbuka. */
+    val cameraOpen = MutableStateFlow(false)
 
     // ---------- mode pilih (tahan item): kunci "f<id>" folder, "d<id>" dokumen ----------
     val selected = MutableStateFlow<Set<String>>(emptySet())

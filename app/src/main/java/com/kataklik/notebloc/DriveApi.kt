@@ -21,7 +21,9 @@ class DriveHttpError(val code: Int, msg: String) : Exception("Drive HTTP $code: 
 
 data class RemoteFile(
     val id: String, val name: String, val isFolder: Boolean, val parentId: String?,
-    val md5: String, val size: Long, val mtime: Long
+    val md5: String, val size: Long, val mtime: Long,
+    /** Warna folder aplikasi (disimpan di appProperties Drive); null = tidak ada. */
+    val color: Int? = null
 )
 
 private const val DRIVE_FMT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
@@ -40,7 +42,7 @@ class DriveApi(private val token: suspend (force: Boolean) -> String) {
         const val FOLDER = "application/vnd.google-apps.folder"
         private const val API = "https://www.googleapis.com/drive/v3"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
-        private const val FIELDS = "id,name,mimeType,parents,md5Checksum,size,modifiedTime"
+        private const val FIELDS = "id,name,mimeType,parents,md5Checksum,size,modifiedTime,appProperties"
     }
 
     @Volatile private var cached: String? = null
@@ -105,7 +107,8 @@ class DriveApi(private val token: suspend (force: Boolean) -> String) {
         isFolder = o.optString("mimeType") == FOLDER,
         parentId = o.optJSONArray("parents")?.optString(0),
         md5 = o.optString("md5Checksum"), size = o.optString("size", "0").toLongOrNull() ?: 0L,
-        mtime = parseDriveTime(o.optString("modifiedTime"))
+        mtime = parseDriveTime(o.optString("modifiedTime")),
+        color = o.optJSONObject("appProperties")?.optString("nbColor")?.toIntOrNull()
     )
 
     private suspend fun listQuery(q: String): List<RemoteFile> {
@@ -129,9 +132,10 @@ class DriveApi(private val token: suspend (force: Boolean) -> String) {
     suspend fun findFolder(name: String, parentId: String): String? =
         listQuery("name='${esc(name)}' and mimeType='$FOLDER' and '${esc(parentId)}' in parents and trashed=false").firstOrNull()?.id
 
-    suspend fun createFolder(name: String, parentId: String, colorRgb: String? = null): String {
+    suspend fun createFolder(name: String, parentId: String, colorRgb: String? = null, nbColor: Int? = null): String {
         val m = JSONObject().put("name", name).put("mimeType", FOLDER).put("parents", JSONArray().put(parentId))
         if (colorRgb != null) m.put("folderColorRgb", colorRgb)
+        if (nbColor != null) m.put("appProperties", JSONObject().put("nbColor", nbColor.toString()))
         return JSONObject(retry { json("POST", "$API/files?fields=id", it, m) }).getString("id")
     }
 
@@ -144,6 +148,12 @@ class DriveApi(private val token: suspend (force: Boolean) -> String) {
         if (!addParent.isNullOrEmpty()) url += "&addParents=${enc(addParent)}"
         if (!removeParent.isNullOrEmpty()) url += "&removeParents=${enc(removeParent)}"
         retry { json("PATCH", url, it, m) }
+    }
+
+    /** Simpan warna folder aplikasi di folder Drive (appProperties, tepat sama dengan warna di HP). */
+    suspend fun setFolderColor(id: String, color: Int) {
+        val m = JSONObject().put("appProperties", JSONObject().put("nbColor", color.toString()))
+        retry { json("PATCH", "$API/files/${enc(id)}?fields=id", it, m) }
     }
 
     suspend fun delete(id: String) {

@@ -136,7 +136,8 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
         val docs = dao.allDocs()
         val fById = folders.associateBy { it.id }
 
-        suspend fun syncFolder(key: String, name: String, parentDrive: String): String {
+        val colorPrefs = ctx.getSharedPreferences("drive_colors", android.content.Context.MODE_PRIVATE)
+        suspend fun syncFolder(key: String, name: String, parentDrive: String, color: Int? = null): String {
             val e = dao.syncEntry(key)
             if (e != null) {
                 if (e.name != name || e.parentDriveId != parentDrive) {
@@ -152,15 +153,21 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
                             val id = key.removePrefix("d:")
                             dao.delSyncEntry("nd:$id"); dao.delSyncEntriesPrefix("p:$id/"); dao.delSyncEntriesPrefix("n:$id/")
                         }
-                        val nid = api.createFolder(name, parentDrive)
+                        val nid = api.createFolder(name, parentDrive, nbColor = color)
                         dao.putSyncEntry(SyncEntry(key, nid, parentDrive, name))
+                        if (color != null) colorPrefs.edit().putInt(key, color).apply()
                         return nid
                     }
                 }
+                // warna folder berubah (atau belum pernah dikirim): perbarui di Drive
+                if (color != null && !(colorPrefs.contains(key) && colorPrefs.getInt(key, 0) == color)) {
+                    try { api.setFolderColor(e.driveId, color); colorPrefs.edit().putInt(key, color).apply() } catch (_: DriveNotFound) {}
+                }
                 return e.driveId
             }
-            val id = api.createFolder(name, parentDrive)
+            val id = api.createFolder(name, parentDrive, nbColor = color)
             dao.putSyncEntry(SyncEntry(key, id, parentDrive, name))
+            if (color != null) colorPrefs.edit().putInt(key, color).apply()
             return id
         }
 
@@ -169,7 +176,7 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
             folderDrive[f.id]?.let { return it }
             val parent = f.parentId?.let { fById[it] }
             val parentDrive = if (parent != null && depth < 100) folderOf(parent, depth + 1) else rootId
-            return syncFolder("f:${f.id}", f.name.ifBlank { "Tanpa nama" }, parentDrive).also { folderDrive[f.id] = it }
+            return syncFolder("f:${f.id}", f.name.ifBlank { "Tanpa nama" }, parentDrive, f.color).also { folderDrive[f.id] = it }
         }
         folders.forEach { folderOf(it) }
 
@@ -287,9 +294,16 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
                 ?.syncKey?.removePrefix("f:")?.toLongOrNull()
             val found = activeFolders.firstOrNull { it.id == linked }
                 ?: activeFolders.firstOrNull { it.parentId == parentLocal && it.name == node.name }
+            if (found != null && node.color != null && found.color != node.color) {
+                // warna folder di Drive berbeda: ikuti Drive
+                val upd = found.copy(color = node.color)
+                dao.updateFolder(upd)
+                val ix = activeFolders.indexOfFirst { it.id == found.id }
+                if (ix >= 0) activeFolders[ix] = upd
+            }
             val id = if (found != null) found.id else {
                 val now = System.currentTimeMillis()
-                val color = FolderColors[0]
+                val color = node.color ?: FolderColors[0]
                 val nid = dao.insertFolder(FolderEntity(name = node.name, parentId = parentLocal, color = color, createdAt = now))
                 activeFolders.add(FolderEntity(nid, node.name, parentLocal, color, now))
                 nFolders++

@@ -50,6 +50,9 @@ data class ImportResult(
  * ZIP dan gzip juga dikenali, supaya hasil ekspor ZIP kita sendiri bisa dibaca lagi.
  */
 class NbBakImporter(private val ctx: Context, private val db: AppDb, private val repo: Repo) {
+    /** Warna folder dari entri folder ZIP ekspor kita: jalur relatif -> warna. */
+    private val zipColors = HashMap<String, Int>()
+
 
     private class DocRow(
         val id: Long, val title: String, val created: Long, val modified: Long,
@@ -67,6 +70,7 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
         val tmp = File(ctx.filesDir, "import_tmp")
         tmp.deleteRecursively()
         tmp.mkdirs()
+        zipColors.clear()
         val made = ArrayList<File>()
         try {
             progress("Membaca arsip…")
@@ -368,7 +372,7 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
                 val found = allFolders.firstOrNull { it.parentId == parent && it.name == name }
                 val id = if (found != null) found.id else {
                     val now = System.currentTimeMillis()
-                    val color = FolderColors[0]
+                    val color = zipColors[path] ?: FolderColors[0]
                     val nid = dao.insertFolder(FolderEntity(name = name, parentId = parent, color = color, createdAt = now))
                     allFolders.add(FolderEntity(nid, name, parent, color, now))
                     nFolders++
@@ -482,7 +486,13 @@ class NbBakImporter(private val ctx: Context, private val db: AppDb, private val
         var count = 0
         while (true) {
             val e = z.nextEntry ?: break
-            if (e.isDirectory) continue
+            if (e.isDirectory) {
+                // folder (termasuk yang kosong) + warnanya
+                val d = target(root, e.name) ?: continue
+                d.mkdirs()
+                FolderColorZip.parse(e.extra)?.let { zipColors[e.name.replace('\\', '/').trim('/')] = it }
+                continue
+            }
             val f = target(root, e.name) ?: continue
             f.parentFile?.mkdirs()
             f.outputStream().use { z.copyTo(it) }
