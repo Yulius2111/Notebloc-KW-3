@@ -108,7 +108,7 @@ fun FormatDialog(
                         )
                         if (busy) CircularProgressIndicator(
                             Modifier.align(Alignment.TopEnd).padding(10.dp).size(22.dp),
-                            color = Color(0xFF4DD0E1), strokeWidth = 2.5.dp
+                            color = ScanAccent, strokeWidth = 2.5.dp
                         )
                     }
                 }

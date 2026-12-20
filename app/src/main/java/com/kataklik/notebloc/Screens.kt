@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-val Teal = Color(0xFF0096AB)
+val Teal: Color get() = AppTheme.accent
 val FolderColors = listOf(
     0xFF0096AB, 0xFF4A9EFF, 0xFFDB3A26, 0xFF84D955, 0xFFF2B142,
     0xFFFDF074, 0xFFEB55A3, 0xFF000000, 0xFFD8D8D8
@@ -81,6 +81,7 @@ sealed interface Dlg {
     data class DeleteSel(val n: Int) : Dlg
     object MoveSel : Dlg
     object Settings : Dlg
+    object DriveRoleDlg : Dlg
 }
 
 @Composable
@@ -209,6 +210,7 @@ fun HomeScreen(
     val sel by vm.selected.collectAsState()
     val selecting = sel.isNotEmpty()
     val noteIds by vm.noteDocIds.collectAsState()
+    val role by vm.driveRole.collectAsState()
 
     // ---------- Google Drive: minta izin (sekali), lalu jalankan aksi ----------
     val driveCtx = androidx.compose.ui.platform.LocalContext.current
@@ -223,6 +225,8 @@ fun HomeScreen(
         else vm.driveUi.value = DriveUi.Result("Dibatalkan", "Izin Google Drive tidak diberikan.")
     }
     fun startDrive(a: DriveAction) {
+        // Client hanya boleh Restore: tampilkan pesan penolakan tanpa meminta izin Google dulu
+        if (role == DriveRole.CLIENT && a != DriveAction.RESTORE) { vm.driveStart(a); return }
         vm.driveUi.value = DriveUi.Working("Menghubungkan ke Google…")
         driveScope.launch {
             val r = runCatching {
@@ -281,7 +285,17 @@ fun HomeScreen(
         drawerState = drawer,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
-                Text("Notebloc KW", Modifier.padding(horizontal = 28.dp, vertical = 24.dp), fontSize = 22.sp)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Row(Modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Notebloc KW", fontSize = 22.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (role == DriveRole.ADMIN) "admin" else "client",
+                        color = Color.White, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF1E6FE0))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
                 NavigationDrawerItem(
                     label = { Text("Impor backup (.nb-bak / .zip)") }, selected = false,
                     onClick = { scope.launch { drawer.close() }; onImport() },
@@ -303,7 +317,33 @@ fun HomeScreen(
                     onClick = { scope.launch { drawer.close() }; dlg = Dlg.Settings },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
-                Spacer(Modifier.weight(1f))
+                HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
+                Text(
+                    "Backup management", color = Color.Gray, fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Peran perangkat: " + if (role == DriveRole.ADMIN) "Admin" else "Client") }, selected = false,
+                    onClick = { scope.launch { drawer.close() }; dlg = Dlg.DriveRoleDlg },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Restore dari Google Drive") }, selected = false,
+                    onClick = { scope.launch { drawer.close() }; startDrive(DriveAction.RESTORE) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = {
+                        Text(
+                            "Kosongkan folder Dihapus (Drive)",
+                            color = if (role == DriveRole.ADMIN) Color.Unspecified else Color.Gray
+                        )
+                    },
+                    selected = false,
+                    onClick = { scope.launch { drawer.close() }; startDrive(DriveAction.EMPTY) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                }
                 Text(
                     "Versi " + AppSettings.versionText(ctx), color = Color.Gray, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)
@@ -376,7 +416,7 @@ fun HomeScreen(
                     Cell(
                         modifier = Modifier.dragItem("f${fi.f.id}", gridState, drag),
                         grid = grid,
-                        thumb = { FolderIcon(Color(fi.f.color), Modifier.size(80.dp, 64.dp)) },
+                        thumb = { FolderIcon(folderTint(fi.f.color), Modifier.size(80.dp, 64.dp)) },
                         title = fi.f.name,
                         lines = listOf("${fi.docCount} Dok, ${fmtSize(fi.size)}"),
                         selecting = selecting, checked = "f${fi.f.id}" in sel,
@@ -483,10 +523,10 @@ fun HomeScreen(
                                 text = { Text(if (grid) "Tampilan daftar" else "Tampilan grid") },
                                 onClick = { menu = false; vm.grid.value = !grid }
                             )
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text("Backup ke Google Drive") }, onClick = { menu = false; startDrive(DriveAction.BACKUP) })
-                            DropdownMenuItem(text = { Text("Restore dari Google Drive") }, onClick = { menu = false; startDrive(DriveAction.RESTORE) })
-                            DropdownMenuItem(text = { Text("Kosongkan folder Dihapus (Drive)") }, onClick = { menu = false; startDrive(DriveAction.EMPTY) })
+                            if (role == DriveRole.ADMIN) {
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text("Backup ke Google Drive") }, onClick = { menu = false; startDrive(DriveAction.BACKUP) })
+                            }
                         }
                     }
                 }
@@ -533,6 +573,27 @@ fun HomeScreen(
                 confirmButton = { TextButton(onClick = { dlg = null }) { Text("Tutup") } }
             )
         }
+        Dlg.DriveRoleDlg -> AlertDialog(
+            onDismissRequest = { dlg = null }, title = { Text("Peran perangkat") },
+            text = {
+                Column {
+                    listOf(
+                        DriveRole.ADMIN to "Admin: bisa Backup, Restore, dan Kosongkan folder Dihapus. Pakai di perangkat utama.",
+                        DriveRole.CLIENT to "Client: hanya bisa Restore (mengambil dari Drive). Tidak bisa mengubah isi Drive."
+                    ).forEach { (r, desc) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.setDriveRole(r) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = role == r, onClick = { vm.setDriveRole(r) })
+                            Spacer(Modifier.width(8.dp))
+                            Text(desc, fontSize = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { dlg = null }) { Text("Tutup") } }
+        )
         Dlg.NewFolder -> NewFolderDialog({ dlg = null }) { n, c -> vm.createFolder(n, c); dlg = null }
         is Dlg.RenameFolder -> NameDialog("Ganti nama folder", d.f.name, { dlg = null }) { vm.renameFolder(d.f, it); dlg = null }
         is Dlg.RenameDoc -> NameDialog("Ganti nama dokumen", d.d.title, { dlg = null }) { vm.renameDoc(d.d, it); dlg = null }
@@ -576,7 +637,7 @@ fun Cell(
     if (!grid) {
         Column(modifier) {
             Row(
-                Modifier.fillMaxWidth().background(if (checked) Color(0x2200969B) else Color.Transparent)
+                Modifier.fillMaxWidth().background(if (checked) Teal.copy(alpha = 0.13f) else Color.Transparent)
                     .combinedClickable(onClick = onClick, onLongClick = onLong).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -594,7 +655,7 @@ fun Cell(
     } else {
         Column(
             modifier.padding(8.dp).clip(RoundedCornerShape(8.dp))
-                .background(if (checked) Color(0x2200969B) else Color.Transparent)
+                .background(if (checked) Teal.copy(alpha = 0.13f) else Color.Transparent)
                 .combinedClickable(onClick = onClick, onLongClick = onLong)
         ) {
             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { thumb() }
@@ -949,7 +1010,7 @@ fun TrashScreen(vm: MainVM) {
                         td.count { it.folderId in ids }
                     }
                     TrashRow(
-                        thumb = { FolderIcon(Color(f.color), Modifier.size(64.dp, 52.dp)) },
+                        thumb = { FolderIcon(folderTint(f.color), Modifier.size(64.dp, 52.dp)) },
                         title = f.name,
                         line1 = "Folder • $inside dokumen",
                         line2 = trashLeft(f.deletedAt),
@@ -1064,6 +1125,31 @@ fun DriveDialog(ui: DriveUi, vm: MainVM) {
                     Spacer(Modifier.height(12.dp))
                     if (ui.total > 0) LinearProgressIndicator(progress = ui.done.toFloat() / ui.total, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    if (ui.total > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "${ui.done}/${ui.total} berkas · " +
+                                if (ui.etaSec >= 0) "perkiraan sisa ${fmtEta(ui.etaSec)}" else "menghitung perkiraan waktu…",
+                            fontSize = 13.sp, color = Color.Gray
+                        )
+                    }
+                    if (ui.files.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        // "ticker" berjalan ke bawah: berkas terbaru di atas, yang lama bergeser turun dan memudar
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFF1F1F1)).padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            ui.files.forEachIndexed { i, name ->
+                                Text(
+                                    name, fontSize = 13.sp, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    color = Color.Black.copy(alpha = (1f - i * 0.12f).coerceAtLeast(0.15f)),
+                                    modifier = Modifier.padding(vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { vm.driveCancel() }) { Text("Batal") } }
@@ -1089,4 +1175,11 @@ fun DriveDialog(ui: DriveUi, vm: MainVM) {
             dismissButton = { TextButton(onClick = { vm.driveUi.value = null }) { Text("Batal") } }
         )
     }
+}
+
+/** 75 -> "1 mnt 15 dtk", 3700 -> "1 jam 1 mnt". */
+fun fmtEta(sec: Long): String = when {
+    sec < 60 -> "${sec.coerceAtLeast(1)} dtk"
+    sec < 3600 -> "${sec / 60} mnt ${sec % 60} dtk"
+    else -> "${sec / 3600} jam ${(sec % 3600) / 60} mnt"
 }

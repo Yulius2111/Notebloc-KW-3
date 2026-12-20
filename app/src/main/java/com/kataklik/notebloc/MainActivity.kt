@@ -11,7 +11,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -62,7 +63,10 @@ class MainActivity : ComponentActivity() {
         if (!OpenCvProcessor.init()) Toast.makeText(this, "OpenCV gagal dimuat", Toast.LENGTH_LONG).show()
         if (vm.pendingCamera == null) savedInstanceState?.getString("cam")?.let { vm.pendingCamera = File(it) }
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Teal)) {
+            val role by vm.driveRole.collectAsState()
+            val gray = role == DriveRole.CLIENT
+            androidx.compose.runtime.SideEffect { window.statusBarColor = AppTheme.statusBar }
+            MaterialTheme(colorScheme = appColorScheme(gray)) {
                 App(
                     vm, onScan = ::takePhoto, onGallery = ::pickImages,
                     onShare = ::sharePdf, onShareMany = ::sharePdfs,

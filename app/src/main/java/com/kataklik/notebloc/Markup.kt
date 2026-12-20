@@ -63,7 +63,7 @@ enum class MarkTool(val label: String, val icon: String) {
 /** Satu goresan. Titik & lebar dinormalkan terhadap gambar (0..1; lebar = pecahan dari lebar gambar). */
 class MarkStroke(val tool: MarkTool, val color: Color, val width: Float, val pts: List<Offset>)
 
-private val PanelDark = Color(0xFF00606F)
+private val PanelDark: Color get() = if (AppTheme.gray) Color(0xFF444444) else Color(0xFF00606F)
 
 private fun widthFrac(t: MarkTool, v: Float): Float {
     val (a, b) = when (t) {

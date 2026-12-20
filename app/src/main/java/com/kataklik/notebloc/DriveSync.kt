@@ -74,7 +74,7 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
     //  BACKUP
     // =====================================================================================
 
-    suspend fun backup(confirmedDeletes: Boolean, progress: (String, Int, Int) -> Unit): Outcome {
+    suspend fun backup(confirmedDeletes: Boolean, progress: (String, Int, Int) -> Unit, onFile: (String) -> Unit = {}): Outcome {
         val api = api()
         progress("Menyiapkan folder di Drive…", 0, 0)
         val rootId = ensureRoot(api)
@@ -218,12 +218,14 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
                                         dao.putSyncEntry(e.copy(parentDriveId = t.parent, mtime = lm))
                                         orderOnly.incrementAndGet()
                                     } else {
+                                        onFile("↑ " + f.name)
                                         val r = try { api.upload(t.parent, f.name, f, lm, e.driveId) }
                                         catch (_: DriveNotFound) { api.upload(t.parent, f.name, f, lm, null) }
                                         dao.putSyncEntry(SyncEntry(t.key, r.id, t.parent, f.name, len, lm, r.md5.ifEmpty { sum }))
                                         updated.incrementAndGet()
                                     }
                                 } else {
+                                    onFile("↑ " + f.name)
                                     val r = api.upload(t.parent, f.name, f, lm, null)
                                     dao.putSyncEntry(SyncEntry(t.key, r.id, t.parent, f.name, len, lm, r.md5))
                                     uploaded.incrementAndGet()
@@ -254,7 +256,7 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
     //  RESTORE
     // =====================================================================================
 
-    suspend fun restore(progress: (String, Int, Int) -> Unit): Outcome {
+    suspend fun restore(progress: (String, Int, Int) -> Unit, onFile: (String) -> Unit = {}): Outcome {
         val api = api()
         progress("Mencari folder backup di Drive…", 0, 0)
         val rootId = api.findFolder(ROOT_NAME, "root") ?: return Outcome.Done(
@@ -334,12 +336,14 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
             val links = ArrayList<PageLink>()
 
             for ((k, r) in images.withIndex()) {
-                progress("Mengunduh ${++seen}/$total…", seen, total)
+                val nth = ++seen
+                progress("Mengunduh $nth/$total…", nth - 1, total)
                 val lf = localByName[r.name.lowercase()]
                 if (lf != null && md5(lf) == r.md5) {
                     links.add(link(lf, r)); byStem[lf.nameWithoutExtension.lowercase()] = lf; same++
                     continue
                 }
+                onFile("↓ " + r.name)
                 api.download(r.id, tmp)
                 val stem = r.name.substringBeforeLast('.')
                 if (lf != null) {
@@ -368,6 +372,7 @@ class DriveSync(private val ctx: Context, private val repo: Repo) {
                     if (md5(nf) == nr.md5) dao.putSyncEntry(SyncEntry(nk, nr.id, noteFolder.id, nf.name, nf.length(), nf.lastModified(), nr.md5))
                     else noteConflicts++
                 } else {
+                    onFile("↓ " + nr.name)
                     api.download(nr.id, tmp)
                     val text = tmp.readText()
                     nf.parentFile?.mkdirs(); nf.writeText(text)

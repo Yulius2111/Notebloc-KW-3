@@ -49,8 +49,8 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                 else "Halaman ${s.index + 1} / ${s.sources.size}",
                 color = white, modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onCamera) { Text("+ Kamera", color = Color(0xFF4DD0E1)) }
-            TextButton(onClick = onGallery) { Text("+ Galeri", color = Color(0xFF4DD0E1)) }
+            TextButton(onClick = onCamera) { Text("+ Kamera", color = ScanAccent) }
+            TextButton(onClick = onGallery) { Text("+ Galeri", color = ScanAccent) }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -60,7 +60,7 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                     CircularProgressIndicator(color = Color.Cyan)
                     Spacer(Modifier.height(12.dp))
                     Text(prog, color = white)
-                    TextButton(onClick = { s.cancelAuto() }) { Text("Batal & lanjut manual", color = Color(0xFF4DD0E1)) }
+                    TextButton(onClick = { s.cancelAuto() }) { Text("Batal & lanjut manual", color = ScanAccent) }
                 }
                 s.busy -> CircularProgressIndicator(color = Color.Cyan)
                 s.phase == Phase.CROP -> s.source?.let { bmp ->
@@ -102,7 +102,7 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
             if (s.phase == Phase.EDIT && s.previewBusy && !s.busy && s.progress == null) {
                 CircularProgressIndicator(
                     Modifier.align(Alignment.TopEnd).padding(12.dp).size(22.dp),
-                    color = Color(0xFF4DD0E1), strokeWidth = 2.5.dp
+                    color = ScanAccent, strokeWidth = 2.5.dp
                 )
             }
         }

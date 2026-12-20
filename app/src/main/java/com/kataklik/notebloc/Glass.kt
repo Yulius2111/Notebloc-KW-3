@@ -22,13 +22,16 @@ import androidx.compose.ui.unit.dp
  * blur latar nyata dipakai pada strip judul/info di grid halaman (Android 12+).
  */
 enum class GlassPreset(
-    val label: String, val color: Color, val blurDp: Int, val border: Color, val textShadowAlpha: Float
+    val label: String, private val baseColor: Color, val blurDp: Int, val border: Color, val textShadowAlpha: Float
 ) {
-    SOLID("Solid (bawaan)", Teal, 0, Color.Transparent, 0f),
+    SOLID("Solid (bawaan)", Color(0xFF0096AB), 0, Color.Transparent, 0f),
     OPT1("Kaca 1 (85%)", Color(0, 151, 167, 217), 8, Color(255, 255, 255, 64), 0.20f),
     OPT2("Kaca 2 (65%)", Color(0, 151, 167, 166), 14, Color(255, 255, 255, 89), 0.30f),
     OPT4("Kaca 4 (Ocean)", Color(0, 118, 148, 179), 16, Color(255, 255, 255, 77), 0.30f),
     OPT5("Kaca 5 (40%)", Color(0, 151, 167, 102), 20, Color(255, 255, 255, 115), 0.50f);
+
+    /** Warna bar; otomatis abu-abu saat perangkat berperan Client. */
+    val color: Color get() = if (AppTheme.gray) grayOf(baseColor) else baseColor
 
     val textShadow: Shadow? get() =
         if (textShadowAlpha > 0f) Shadow(Color.Black.copy(alpha = textShadowAlpha), Offset(0f, 2f), 3f) else null

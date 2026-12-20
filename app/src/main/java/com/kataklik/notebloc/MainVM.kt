@@ -28,13 +28,20 @@ data class UiState(
 
 /** Keadaan dialog sinkron Google Drive. */
 sealed class DriveUi {
-    data class Working(val text: String, val done: Int = 0, val total: Int = 0) : DriveUi()
+    /** [files]: nama berkas yang baru diproses (terbaru di atas); [etaSec]: perkiraan sisa detik, -1 = belum bisa dihitung. */
+    data class Working(
+        val text: String, val done: Int = 0, val total: Int = 0,
+        val files: List<String> = emptyList(), val etaSec: Long = -1
+    ) : DriveUi()
     data class Result(val title: String, val text: String) : DriveUi()
     data class ConfirmDeletes(val count: Int) : DriveUi()
     object ConfirmEmpty : DriveUi()
 }
 
 enum class DriveAction { BACKUP, RESTORE, EMPTY }
+
+/** ADMIN: boleh Backup / Restore / Kosongkan folder Dihapus. CLIENT: hanya Restore (Drive -> HP). */
+enum class DriveRole { ADMIN, CLIENT }
 
 class MainVM(private val app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)
@@ -85,15 +92,35 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     /** Dipanggil setelah izin Google Drive disetujui (atau sudah pernah disetujui). */
     fun driveStart(a: DriveAction, confirmed: Boolean = false) {
         if (driveJob?.isActive == true) return
+        if (driveRole.value == DriveRole.CLIENT && a != DriveAction.RESTORE) {
+            driveUi.value = DriveUi.Result("Perangkat Client", "Perangkat ini diset sebagai Client, jadi hanya bisa Restore. Ubah peran ke Admin di menu Backup management bila ingin Backup.")
+            return
+        }
         if (a == DriveAction.EMPTY && !confirmed) { driveUi.value = DriveUi.ConfirmEmpty; return }
         driveUi.value = DriveUi.Working("Menghubungkan ke Google Drive…")
+        synchronized(recentFiles) { recentFiles.clear() }
+        workStartMs = 0L
         val sync = DriveSync(app, repo)
         driveJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val prog: (String, Int, Int) -> Unit = { t, d, n -> driveUi.value = DriveUi.Working(t, d, n) }
+                val prog: (String, Int, Int) -> Unit = { t, d, n ->
+                    driveUi.update { cur ->
+                        val files = (cur as? DriveUi.Working)?.files ?: emptyList()
+                        DriveUi.Working(t, d, n, files, etaSeconds(d, n))
+                    }
+                }
+                val onFile: (String) -> Unit = { name ->
+                    if (workStartMs == 0L) workStartMs = System.currentTimeMillis()
+                    val list = synchronized(recentFiles) {
+                        recentFiles.addFirst(name)
+                        while (recentFiles.size > RECENT_MAX) recentFiles.removeLast()
+                        recentFiles.toList()
+                    }
+                    driveUi.update { cur -> if (cur is DriveUi.Working) cur.copy(files = list) else cur }
+                }
                 val out = when (a) {
-                    DriveAction.BACKUP -> sync.backup(confirmed, prog)
-                    DriveAction.RESTORE -> sync.restore(prog)
+                    DriveAction.BACKUP -> sync.backup(confirmed, prog, onFile)
+                    DriveAction.RESTORE -> sync.restore(prog, onFile)
                     DriveAction.EMPTY -> sync.emptyDeleted()
                 }
                 driveUi.value = when (out) {
@@ -113,6 +140,26 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun driveCancel() { driveJob?.cancel(); driveUi.value = null }
+
+    // ---------- peran perangkat: Admin (Backup + Restore + Kosongkan) atau Client (hanya Restore) ----------
+    val driveRole = MutableStateFlow(
+        runCatching { DriveRole.valueOf(prefs.getString("drive_role", null) ?: "ADMIN") }.getOrDefault(DriveRole.ADMIN)
+    ).also { AppTheme.gray = it.value == DriveRole.CLIENT }
+    fun setDriveRole(r: DriveRole) { driveRole.value = r; AppTheme.gray = r == DriveRole.CLIENT; prefs.edit().putString("drive_role", r.name).apply() }
+
+    // ---------- progres live: nama berkas terakhir + perkiraan waktu selesai ----------
+    private val recentFiles = java.util.ArrayDeque<String>()
+    @Volatile private var workStartMs = 0L
+    private val RECENT_MAX = 8
+
+    /** Perkiraan sisa detik dari laju berkas yang sudah selesai; -1 bila belum cukup data. */
+    private fun etaSeconds(done: Int, total: Int): Long {
+        val st = workStartMs
+        if (st == 0L || total <= 0 || done <= 0 || done >= total) return -1
+        val elapsed = System.currentTimeMillis() - st
+        if (elapsed < 1500) return -1
+        return elapsed * (total - done) / done / 1000
+    }
 
     /** true selama berkas lama dirapikan ke tata letak baru (sekali saja, saat pertama membuka versi ini). */
     val migrating = MutableStateFlow(true)
