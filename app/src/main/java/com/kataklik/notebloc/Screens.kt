@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.tasks.await
 import java.io.File
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -101,6 +102,9 @@ fun App(
     val pickDoc = st.allDocs.find { it.id == pickId }
     val glass by vm.glass.collectAsState()
     val migrating by vm.migrating.collectAsState()
+
+    val driveUi by vm.driveUi.collectAsState()
+    driveUi?.let { DriveDialog(it, vm) }
     CompositionLocalProvider(LocalGlass provides glass) {
     Box(Modifier.fillMaxSize()) {
         if (migrating) {
@@ -205,6 +209,36 @@ fun HomeScreen(
     val sel by vm.selected.collectAsState()
     val selecting = sel.isNotEmpty()
     val noteIds by vm.noteDocIds.collectAsState()
+
+    // ---------- Google Drive: minta izin (sekali), lalu jalankan aksi ----------
+    val driveCtx = androidx.compose.ui.platform.LocalContext.current
+    val driveScope = rememberCoroutineScope()
+    var pendingDrive by remember { mutableStateOf<DriveAction?>(null) }
+    val authLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { res ->
+        val a = pendingDrive
+        pendingDrive = null
+        if (a != null && res.resultCode == android.app.Activity.RESULT_OK) vm.driveStart(a)
+        else vm.driveUi.value = DriveUi.Result("Dibatalkan", "Izin Google Drive tidak diberikan.")
+    }
+    fun startDrive(a: DriveAction) {
+        vm.driveUi.value = DriveUi.Working("Menghubungkan ke Google…")
+        driveScope.launch {
+            val r = runCatching {
+                com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(driveCtx)
+                    .authorize(DriveAuth.request()).await()
+            }
+            r.onFailure { vm.driveUi.value = DriveUi.Result("Gagal masuk Google", it.message ?: it.javaClass.simpleName) }
+            r.onSuccess { res ->
+                val pi = res.pendingIntent
+                if (res.hasResolution() && pi != null) {
+                    pendingDrive = a
+                    authLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                } else vm.driveStart(a)
+            }
+        }
+    }
     val tFolders by vm.trashFolders.collectAsState()
     val tDocs by vm.trashDocs.collectAsState()
     val trashN = trashTop(tFolders, tDocs).let { it.first.size + it.second.size }
@@ -449,6 +483,10 @@ fun HomeScreen(
                                 text = { Text(if (grid) "Tampilan daftar" else "Tampilan grid") },
                                 onClick = { menu = false; vm.grid.value = !grid }
                             )
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Backup ke Google Drive") }, onClick = { menu = false; startDrive(DriveAction.BACKUP) })
+                            DropdownMenuItem(text = { Text("Restore dari Google Drive") }, onClick = { menu = false; startDrive(DriveAction.RESTORE) })
+                            DropdownMenuItem(text = { Text("Kosongkan folder Dihapus (Drive)") }, onClick = { menu = false; startDrive(DriveAction.EMPTY) })
                         }
                     }
                 }
@@ -1012,4 +1050,43 @@ fun NoteBadge(modifier: Modifier = Modifier) {
         modifier.size(28.dp).background(Color(0xF2FFFFFF), RoundedCornerShape(4.dp)),
         contentAlignment = Alignment.Center
     ) { PathIcon(Ico.NOTE, tint = NoteRed, size = 22.dp) }
+}
+
+@Composable
+fun DriveDialog(ui: DriveUi, vm: MainVM) {
+    when (ui) {
+        is DriveUi.Working -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Google Drive") },
+            text = {
+                Column {
+                    Text(ui.text)
+                    Spacer(Modifier.height(12.dp))
+                    if (ui.total > 0) LinearProgressIndicator(progress = ui.done.toFloat() / ui.total, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.driveCancel() }) { Text("Batal") } }
+        )
+        is DriveUi.Result -> AlertDialog(
+            onDismissRequest = { vm.driveUi.value = null },
+            title = { Text(ui.title) },
+            text = { Text(ui.text) },
+            confirmButton = { TextButton(onClick = { vm.driveUi.value = null }) { Text("OK") } }
+        )
+        is DriveUi.ConfirmDeletes -> AlertDialog(
+            onDismissRequest = { vm.driveUi.value = null },
+            title = { Text("Pindahkan ${ui.count} item ke Dihapus?") },
+            text = { Text("${ui.count} item yang kamu hapus di aplikasi akan dipindah ke folder merah \"Dihapus\" di Drive (tidak dihapus permanen). Lanjutkan Backup?") },
+            confirmButton = { TextButton(onClick = { vm.driveStart(DriveAction.BACKUP, true) }) { Text("Lanjutkan") } },
+            dismissButton = { TextButton(onClick = { vm.driveUi.value = null }) { Text("Batal") } }
+        )
+        DriveUi.ConfirmEmpty -> AlertDialog(
+            onDismissRequest = { vm.driveUi.value = null },
+            title = { Text("Kosongkan folder Dihapus?") },
+            text = { Text("Semua yang ada di folder Dihapus di Drive akan dihapus PERMANEN dan tidak bisa dikembalikan.") },
+            confirmButton = { TextButton(onClick = { vm.driveStart(DriveAction.EMPTY, true) }) { Text("Hapus permanen", color = Color(0xFFDB3A26)) } },
+            dismissButton = { TextButton(onClick = { vm.driveUi.value = null }) { Text("Batal") } }
+        )
+    }
 }

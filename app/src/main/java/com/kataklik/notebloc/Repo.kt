@@ -45,6 +45,12 @@ class Repo(private val ctx: Context) {
     fun noteFile(id: Long, imageName: String) =
         File(docDir(id), "${PageNames.NOTE_DIR}/${imageName.substringBeforeLast('.')}.txt")
 
+    /** Catat "sudah dihapus" untuk sinkron Drive (hanya berpengaruh bila berkasnya pernah diupload). */
+    private suspend fun tomb(label: String, vararg keys: String) {
+        val now = System.currentTimeMillis()
+        keys.forEach { dao.putTomb(SyncTomb(it, label, now)) }
+    }
+
     private fun writeNoteFile(id: Long, imageName: String, note: String) {
         val nf = noteFile(id, imageName)
         if (note.isBlank()) { nf.delete(); return }
@@ -185,7 +191,7 @@ class Repo(private val ctx: Context) {
     }
 
     private suspend fun wipeDocs(docs: List<DocumentEntity>) {
-        docs.forEach { docDir(it.id).deleteRecursively(); clearThumbs(it.id) }
+        docs.forEach { tomb(it.title, "d:${it.id}"); docDir(it.id).deleteRecursively(); clearThumbs(it.id) }
         val ids = docs.map { it.id }
         ids.chunked(400).forEach { dao.deletePages(it); dao.deleteDocs(it) }
     }
@@ -195,6 +201,7 @@ class Repo(private val ctx: Context) {
     suspend fun purgeFolder(f: FolderEntity) = withContext(Dispatchers.IO) {
         val every = dao.everyFolder()
         val ids = listOf(f.id) + descendantIds(every, f.id)
+        ids.forEach { tomb(f.name, "f:$it") }
         wipeDocs(dao.everyDoc().filter { it.folderId in ids })
         ids.chunked(400).forEach { dao.deleteFolders(it) }
     }
@@ -270,6 +277,7 @@ class Repo(private val ctx: Context) {
         noteFile(d.id, f.name).delete()
         f.delete()
         dao.deletePageByName(d.id, f.name)
+        tomb(d.title, "p:${d.id}/${f.name}", "n:${d.id}/${f.name}")
         touch(d, pageCount = files.size - 1)
         false
     }
@@ -289,6 +297,7 @@ class Repo(private val ctx: Context) {
         val now = System.currentTimeMillis()
         val e = dao.pagesOf(d.id).firstOrNull { it.fileName == f.name }
         if (e != null) dao.updatePages(listOf(e.copy(fileName = dst.name, width = bmp.width, height = bmp.height, modifiedAt = now)))
+        if (f.name != dst.name) tomb(d.title, "p:${d.id}/${f.name}")
         touch(d)
     }
 
@@ -300,6 +309,7 @@ class Repo(private val ctx: Context) {
         val f = pageFiles(d.id).getOrNull(pageIdx) ?: return@withContext
         val now = System.currentTimeMillis()
         writeNoteFile(d.id, f.name, note)
+        if (note.isBlank()) tomb(d.title, "n:${d.id}/${f.name}")
         val e = rowFor(d, f.name, pageIdx)
         if (e != null) dao.updatePages(listOf(e.copy(note = note, modifiedAt = now)))
         else if (note.isNotBlank()) dao.insertPages(
@@ -322,6 +332,7 @@ class Repo(private val ctx: Context) {
         val text = if (hadNote) nf.readText() else ""
         if (!f.renameTo(dst)) return@withContext false
         if (hadNote) { nf.delete(); writeNoteFile(d.id, dst.name, text) }
+        tomb(d.title, "p:${d.id}/${f.name}", "n:${d.id}/${f.name}")
         val e = rowFor(d, f.name, pageIdx)
         if (e != null) dao.updatePages(listOf(e.copy(fileName = dst.name, modifiedAt = System.currentTimeMillis())))
         touch(d)
@@ -335,6 +346,9 @@ class Repo(private val ctx: Context) {
     }
 
     /** Perbarui modifiedAt/ukuran/jumlah halaman supaya daftar dokumen digambar ulang. */
+    /** Hitung ulang jumlah halaman/ukuran dokumen dari isi foldernya. */
+    suspend fun refreshDoc(d: DocumentEntity) = touch(d, pageFiles(d.id).size)
+
     private suspend fun touch(d: DocumentEntity, pageCount: Int? = null) {
         val size = docDir(d.id).walkTopDown().filter { it.isFile }.sumOf { it.length() }
         dao.updateDoc(d.copy(sizeBytes = size, pageCount = pageCount ?: d.pageCount, modifiedAt = System.currentTimeMillis()))

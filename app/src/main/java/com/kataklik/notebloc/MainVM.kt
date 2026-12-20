@@ -26,6 +26,16 @@ data class UiState(
     val allDocs: List<DocumentEntity> = emptyList()
 )
 
+/** Keadaan dialog sinkron Google Drive. */
+sealed class DriveUi {
+    data class Working(val text: String, val done: Int = 0, val total: Int = 0) : DriveUi()
+    data class Result(val title: String, val text: String) : DriveUi()
+    data class ConfirmDeletes(val count: Int) : DriveUi()
+    object ConfirmEmpty : DriveUi()
+}
+
+enum class DriveAction { BACKUP, RESTORE, EMPTY }
+
 class MainVM(private val app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)
     val scan = ScanSession(app, viewModelScope)
@@ -67,6 +77,42 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         repo.trashedFolders.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val trashDocs: StateFlow<List<DocumentEntity>> =
         repo.trashedDocs.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // ---------- sinkron Google Drive (dua tombol: Backup HP -> Drive, Restore Drive -> HP) ----------
+    val driveUi = MutableStateFlow<DriveUi?>(null)
+    private var driveJob: kotlinx.coroutines.Job? = null
+
+    /** Dipanggil setelah izin Google Drive disetujui (atau sudah pernah disetujui). */
+    fun driveStart(a: DriveAction, confirmed: Boolean = false) {
+        if (driveJob?.isActive == true) return
+        if (a == DriveAction.EMPTY && !confirmed) { driveUi.value = DriveUi.ConfirmEmpty; return }
+        driveUi.value = DriveUi.Working("Menghubungkan ke Google Drive…")
+        val sync = DriveSync(app, repo)
+        driveJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val prog: (String, Int, Int) -> Unit = { t, d, n -> driveUi.value = DriveUi.Working(t, d, n) }
+                val out = when (a) {
+                    DriveAction.BACKUP -> sync.backup(confirmed, prog)
+                    DriveAction.RESTORE -> sync.restore(prog)
+                    DriveAction.EMPTY -> sync.emptyDeleted()
+                }
+                driveUi.value = when (out) {
+                    is DriveSync.Outcome.Done -> DriveUi.Result(out.title, out.text)
+                    is DriveSync.Outcome.NeedConfirm -> DriveUi.ConfirmDeletes(out.deletes)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = when (e) {
+                    is java.net.UnknownHostException, is java.net.SocketTimeoutException -> "Tidak ada koneksi internet. Yang sudah terunggah tetap tersimpan; tekan lagi untuk melanjutkan."
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+                driveUi.value = DriveUi.Result("Gagal", msg)
+            }
+        }
+    }
+
+    fun driveCancel() { driveJob?.cancel(); driveUi.value = null }
 
     /** true selama berkas lama dirapikan ke tata letak baru (sekali saja, saat pertama membuka versi ini). */
     val migrating = MutableStateFlow(true)

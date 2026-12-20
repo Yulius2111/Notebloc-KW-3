@@ -13,8 +13,8 @@ android {
         applicationId = "com.kataklik.notebloc"
         minSdk = 24
         targetSdk = 34
-        versionCode = 22
-        versionName = "22"
+        versionCode = 23
+        versionName = "23"
         ndk { abiFilters += listOf("arm64-v8a") }   // hanya 64-bit ARM: APK kecil
     }
 
@@ -64,5 +64,7 @@ dependencies {
 
     // OCR offline (model Latin ter-bundle: Inggris + Indonesia), BUKAN versi Google Play Services
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Login Google + izin Drive (Authorization API); permintaan Drive sendiri lewat HTTP biasa tanpa pustaka tambahan
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 }

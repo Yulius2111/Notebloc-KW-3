@@ -56,6 +56,25 @@ data class PageEntity(
     @ColumnInfo(defaultValue = "''") val fileName: String = ""
 )
 
+/** Catatan sinkron Google Drive: satu baris per folder/dokumen/berkas yang sudah ada di Drive. Bukan data utama. */
+@Entity(tableName = "sync_entries")
+data class SyncEntry(
+    /** "f:<id>" folder, "d:<id>" dokumen, "nd:<docId>" folder note, "p:<docId>/<berkas>" halaman, "n:<docId>/<berkas>" catatan */
+    @PrimaryKey val syncKey: String,
+    val driveId: String,
+    /** id folder induk di Drive */
+    val parentDriveId: String = "",
+    val name: String = "",
+    val size: Long = 0,
+    /** waktu-ubah berkas lokal saat terakhir disinkron (sidik jari bersama [size]) */
+    val mtime: Long = 0,
+    val md5: String = ""
+)
+
+/** Tanda "sudah dihapus di aplikasi": hanya ini yang boleh membuat Backup memindahkan sesuatu ke folder Dihapus di Drive. */
+@Entity(tableName = "sync_tombs")
+data class SyncTomb(@PrimaryKey val syncKey: String, val label: String = "", val at: Long = 0)
+
 @Dao
 interface AppDao {
     // Hanya item AKTIF (tidak di Tempat sampah)
@@ -76,6 +95,15 @@ interface AppDao {
     @Query("SELECT * FROM documents WHERE srcId IS NOT NULL AND deletedAt IS NULL") suspend fun importedDocs(): List<DocumentEntity>
     @Query("SELECT * FROM pages WHERE docId = :id ORDER BY idx") suspend fun pagesOf(id: Long): List<PageEntity>
     @Query("SELECT DISTINCT docId FROM pages WHERE note != ''") fun docsWithNotes(): Flow<List<Long>>
+    @Query("SELECT * FROM sync_entries") suspend fun syncEntries(): List<SyncEntry>
+    @Query("SELECT * FROM sync_entries WHERE syncKey = :k") suspend fun syncEntry(k: String): SyncEntry?
+    @Query("SELECT COUNT(*) FROM sync_entries") suspend fun syncCount(): Int
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun putSyncEntry(e: SyncEntry)
+    @Query("DELETE FROM sync_entries WHERE syncKey = :k") suspend fun delSyncEntry(k: String)
+    @Query("DELETE FROM sync_entries WHERE syncKey LIKE :p || '%'") suspend fun delSyncEntriesPrefix(p: String)
+    @Query("SELECT * FROM sync_tombs") suspend fun tombs(): List<SyncTomb>
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun putTomb(t: SyncTomb)
+    @Query("DELETE FROM sync_tombs WHERE syncKey = :k") suspend fun delTomb(k: String)
     @Insert suspend fun insertPages(p: List<PageEntity>)
     @Update suspend fun updatePages(p: List<PageEntity>)
     @Query("UPDATE folders SET sortPos = :p WHERE id = :id") suspend fun setFolderPos(id: Long, p: Int)
@@ -129,7 +157,20 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
-@Database(entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class], version = 5, exportSchema = false)
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS sync_entries (syncKey TEXT NOT NULL, driveId TEXT NOT NULL, parentDriveId TEXT NOT NULL, " +
+                "name TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, md5 TEXT NOT NULL, PRIMARY KEY(syncKey))"
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_tombs (syncKey TEXT NOT NULL, label TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(syncKey))")
+    }
+}
+
+@Database(
+    entities = [FolderEntity::class, DocumentEntity::class, PageEntity::class, SyncEntry::class, SyncTomb::class],
+    version = 6, exportSchema = false
+)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): AppDao
 
@@ -137,7 +178,7 @@ abstract class AppDb : RoomDatabase() {
         @Volatile private var inst: AppDb? = null
         fun get(c: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(c.applicationContext, AppDb::class.java, "notebloc.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { inst = it }
         }
     }
