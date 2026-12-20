@@ -13,8 +13,8 @@ android {
         applicationId = "com.kataklik.notebloc"
         minSdk = 24
         targetSdk = 34
-        versionCode = 26
-        versionName = "26"
+        versionCode = 28
+        versionName = "28"
         ndk { abiFilters += listOf("arm64-v8a") }   // hanya 64-bit ARM: APK kecil
     }
 

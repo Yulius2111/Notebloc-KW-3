@@ -103,6 +103,8 @@ fun App(
     val pickDoc = st.allDocs.find { it.id == pickId }
     val glass by vm.glass.collectAsState()
     val migrating by vm.migrating.collectAsState()
+    val rscope by vm.renameScope.collectAsState()
+    val rsv = rscope
 
     val driveUi by vm.driveUi.collectAsState()
     driveUi?.let { DriveDialog(it, vm) }
@@ -120,6 +122,8 @@ fun App(
             }
         } else if (vm.scan.active) {
             ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
+        } else if (rsv != null) {
+            RenameManagerScreen(vm, rsv.docId, onClose = { vm.renameScope.value = null })
         } else if (pickDoc != null) {
             // mode "Ganti thumbnail": ketuk halaman = jadi thumbnail dokumen
             BackHandler { vm.coverPickId.value = null }
@@ -243,6 +247,12 @@ fun HomeScreen(
             }
         }
     }
+    // jumlah halaman yang belum bernama (dihitung hanya saat menu kiri dibuka)
+    val unnamedN by produceState(0, drawer.currentValue, st.allDocs) {
+        value = if (drawer.currentValue == DrawerValue.Open) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            st.allDocs.sumOf { d -> vm.repo.pageFiles(d.id).count { PageNames.isAuto(it.nameWithoutExtension) } }
+        } else value
+    }
     val tFolders by vm.trashFolders.collectAsState()
     val tDocs by vm.trashDocs.collectAsState()
     val trashN = trashTop(tFolders, tDocs).let { it.first.size + it.second.size }
@@ -311,6 +321,10 @@ fun HomeScreen(
                 DrawerRow(LIco.CLOUD_DOWN, "Restore dari Google Drive") { scope.launch { drawer.close() }; startDrive(DriveAction.RESTORE) }
                 DrawerRow(LIco.TRASH, "Kosongkan folder Dihapus (Drive)", danger = role == DriveRole.ADMIN, dim = role != DriveRole.ADMIN) {
                     scope.launch { drawer.close() }; startDrive(DriveAction.EMPTY)
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 8.dp), thickness = 0.5.dp)
+                DrawerRow(LIco.PENCIL, "Rename manager" + if (unnamedN > 0) " ($unnamedN)" else "") {
+                    scope.launch { drawer.close() }; vm.renameScope.value = RenameScope(null)
                 }
                 }
                 Text(
@@ -490,10 +504,8 @@ fun HomeScreen(
                             MenuDivider()
                             MenuRow(LIco.CALENDAR, "Urutkan: tanggal") { menu = false; vm.setSort(SortBy.DATE) }
                             MenuDivider()
-                            MenuRow(LIco.UPDOWN, "Urutkan: manual (tahan & geser)") { menu = false; vm.setSort(SortBy.MANUAL) }
-                            MenuDivider()
                             MenuRow(if (grid) LIco.LIST else LIco.GRID, if (grid) "Tampilan daftar" else "Tampilan grid") { menu = false; vm.grid.value = !grid }
-                            if (role == DriveRole.ADMIN) {
+                            if (role == DriveRole.ADMIN && st.folderId == null) {
                                 MenuDivider()
                                 MenuRow(LIco.CLOUD_UP, "Backup ke Google Drive") { menu = false; startDrive(DriveAction.BACKUP) }
                             }
@@ -894,7 +906,7 @@ fun DocGridScreen(
             Text(
                 if (pickCover) "Pilih thumbnail: ${doc.title}" else doc.title,
                 color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 170.dp).padding(horizontal = 4.dp),
+                modifier = Modifier.widthIn(max = 110.dp).padding(horizontal = 4.dp),
                 style = LocalTextStyle.current.copy(shadow = LocalGlass.current.textShadow)
             )
             if (pickCover) TextButton(onClick = onAuto, contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -904,6 +916,13 @@ fun DocGridScreen(
                     Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, "Cari", tint = Teal)
                 }
                 BarBtn(onClick = onShare) { Icon(Icons.Default.Share, "Bagikan PDF", tint = Teal) }
+                var docMenu by remember { mutableStateOf(false) }
+                Box {
+                    BarBtn(onClick = { docMenu = true }) { Icon(Icons.Default.MoreVert, "Menu lain", tint = Teal) }
+                    DropdownMenu(expanded = docMenu, onDismissRequest = { docMenu = false }) {
+                        MenuRow(LIco.PENCIL, "Rename manager") { docMenu = false; vm.renameScope.value = RenameScope(doc.id) }
+                    }
+                }
             }
         }
         if (searchOpen && !pickCover) {

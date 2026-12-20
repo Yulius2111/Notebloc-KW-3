@@ -76,7 +76,14 @@ fun Modifier.gridReorder(
         fun swapCheck() {
             val k = drag.key ?: return
             val t = hit(drag.finger, k) ?: return
-            if (can(k, t.key)) swap(k, t.key)
+            if (can(k, t.key)) {
+                // Lazy grid menjaga item pertama yang terlihat lewat kuncinya: bila item itu ikut bergeser karena
+                // swap, daftar ikut tergulir sendiri (nyendat). Posisi gulir dikunci ulang agar tidak melompat.
+                val idx = grid.firstVisibleItemIndex
+                val off = grid.firstVisibleItemScrollOffset
+                swap(k, t.key)
+                grid.requestScrollToItem(idx, off)
+            }
         }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -111,8 +118,8 @@ fun Modifier.gridReorder(
                     // gulir otomatis baru aktif setelah jari benar-benar menyeret (bukan sekadar menahan di dekat tepi)
                     if (!moved && (drag.finger - start).getDistance() > viewConfiguration.touchSlop * 2) moved = true
                     val dy = if (!moved) 0f else when {
-                        y < top + edge -> -((top + edge - y) / edge).coerceAtMost(1f) * 30f
-                        y > bottom - edge -> ((y - (bottom - edge)) / edge).coerceAtMost(1f) * 30f
+                        y < top + edge -> -((top + edge - y) / edge).coerceAtMost(1f) * 24f
+                        y > bottom - edge -> ((y - (bottom - edge)) / edge).coerceAtMost(1f) * 24f
                         else -> 0f
                     }
                     if (dy != 0f) grid.scrollBy(dy)

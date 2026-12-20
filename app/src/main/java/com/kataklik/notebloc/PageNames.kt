@@ -17,7 +17,13 @@ object PageNames {
 
     val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp")
     private val bad = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
-    private val auto = Regex("Halaman \\d+( \\(\\d+\\))?")
+    private val auto = Regex("""Halaman \d+( \(\d+\))?""")
+    // nama bawaan kamera/galeri/WhatsApp/screenshot atau angka saja = belum diberi nama oleh pengguna
+    private val camera = Regex(
+        """(?i)(img|dsc|dscn|dscf|pxl|vid|mvimg|pano|burst|photo|image|scan|cam|camera|pict|picture)[ _\-]*\d[\d_\-. ()]*(wa\d+[\d_\-. ()]*)?"""
+    )
+    private val shot = Regex("""(?i)(screenshot|screen[ _]?shot|whatsapp (image|video)|signal|telegram)[^\\/]*\d.*""")
+    private val digits = Regex("""\d{6,}([ _\-]\d+)*( \(\d+\))?""")
     private val legacy = Regex("p\\d{3}\\.jpg")
 
     fun isImage(f: File) = f.isFile && f.extension.lowercase() in IMAGE_EXT
@@ -26,8 +32,11 @@ object PageNames {
     /** Nama aman untuk berkas/folder. Kosong setelah dibersihkan -> "". */
     fun clean(s: String): String = bad.replace(s, "_").trim().trimEnd('.').trim().take(100)
 
-    /** Nama otomatis ("Halaman 3") dianggap belum diberi nama: strip judul di thumbnail tidak ditampilkan. */
-    fun isAuto(stem: String) = auto.matches(stem)
+    /** Nama otomatis ("Halaman 3", IMG_2937373, 1000171071, Screenshot_…) dianggap belum diberi nama: strip judul di thumbnail tidak ditampilkan. */
+    fun isAuto(stem: String): Boolean {
+        val t = stem.trim()
+        return auto.matches(t) || camera.matches(t) || shot.matches(t) || digits.matches(t)
+    }
 
     /** Nama unik (tanpa membedakan huruf besar/kecil) terhadap [taken]; "x" -> "x (2)" -> "x (3)". */
     fun unique(base: String, taken: Set<String>): String {

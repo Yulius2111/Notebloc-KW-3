@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** Rename manager terbuka: docId null = semua dokumen, selain itu hanya dokumen tersebut. */
+class RenameScope(val docId: Long?)
+
 enum class SortBy { NAME, DATE, MANUAL }
 
 /** Kemajuan ekspor: [frac] 0..1 dan perkiraan sisa waktu [eta] (teks). */
@@ -69,6 +72,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val importReport = MutableStateFlow<String?>(null)
     val exportProgress = MutableStateFlow<ExportProg?>(null)
     val showTrash = MutableStateFlow(false)
+    val renameScope = MutableStateFlow<RenameScope?>(null)
 
     // ---------- mode pilih (tahan item): kunci "f<id>" folder, "d<id>" dokumen ----------
     val selected = MutableStateFlow<Set<String>>(emptySet())
@@ -324,6 +328,12 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             if (repo.deletePage(d, idx)) { openPage.value = null; openDocId.value = null }
         }
     }
+    /** Ganti nama halaman dan tunggu selesai (dipakai Rename manager). */
+    suspend fun renamePageNow(docId: Long, idx: Int, title: String): Boolean {
+        val d = state.value.allDocs.find { it.id == docId } ?: return false
+        return repo.savePageTitle(d, idx, title)
+    }
+
     fun savePageTitle(d: DocumentEntity, idx: Int, title: String) { viewModelScope.launch { repo.savePageTitle(d, idx, title) } }
     fun saveNote(d: DocumentEntity, idx: Int, note: String) { viewModelScope.launch { repo.saveNote(d, idx, note) } }
     fun replacePage(d: DocumentEntity, idx: Int, bmp: android.graphics.Bitmap, done: () -> Unit = {}) {
