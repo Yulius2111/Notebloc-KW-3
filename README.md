@@ -1,4 +1,4 @@
-# Notebloc KW2 (Kotlin native)
+# Notebloc kw3 (Kotlin native)
 
 Scanner: OpenCV (crop 8 titik, auto-deteksi sudut, filter Asli/Magic/Abu-abu/Hitam-Putih,
 hilangkan bayangan, luruskan, terang/kontras, pertajam).
@@ -83,3 +83,8 @@ lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan an
 
 - Nama aplikasi menjadi **Notebloc KW2** (ikon di HP dan judul menu samping). Package name, kunci tanda tangan,
   dan folder Drive `Notebloc KW Backups` tetap, jadi bisa dipasang menimpa versi lama.
+
+## Versi 32 (zip v32)
+
+- Nama aplikasi menjadi **Notebloc kw3** (ikon di HP dan judul menu samping). Package name, kunci tanda tangan,
+  dan folder Drive tetap, jadi bisa dipasang menimpa versi lama.

@@ -16,7 +16,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Notebloc KW2"
+        android:label="Notebloc kw3"
         android:theme="@style/Theme.App">
         <activity
             android:name=".MainActivity"

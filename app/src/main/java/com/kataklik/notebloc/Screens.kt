@@ -304,7 +304,7 @@ fun HomeScreen(
             ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Row(Modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Notebloc KW2", fontSize = 22.sp)
+                    Text("Notebloc kw3", fontSize = 22.sp)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         if (role == DriveRole.ADMIN) "admin" else "client",
