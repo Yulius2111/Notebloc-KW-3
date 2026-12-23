@@ -353,15 +353,18 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun emptyTrash() = viewModelScope.launch { repo.emptyTrash() }
 
     /** Simpan semua halaman hasil scan bulk sebagai satu dokumen di folder yang sedang dibuka. */
+    private var savingScan = false
+
     fun finishScan() {
         val files = scan.resultFiles()
-        if (files.isEmpty()) return
+        if (savingScan || files.isEmpty()) return
+        savingScan = true
         viewModelScope.launch {
             busy.value = true
             try {
                 repo.saveScan(files.map { Uri.fromFile(it) }, null, currentId.value)
                 scan.discard()
-            } finally { busy.value = false }
+            } finally { busy.value = false; savingScan = false }
         }
     }
 

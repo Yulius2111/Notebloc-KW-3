@@ -5,9 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,26 +13,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 
 @Composable
-fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSave: () -> Unit) {
+fun ScanScreen(s: ScanSession, onSave: () -> Unit) {
     var confirmExit by remember { mutableStateOf(false) }
     var showFormat by remember { mutableStateOf(false) }
     var showAdjust by remember { mutableStateOf(s.brightness != 0f || s.contrast != 1f) }
     val white = Color.White
     val tealBtn = ButtonDefaults.buttonColors(containerColor = Teal)
 
+    // Semua halaman selesai -> langsung jadi dokumen, tanpa layar review
+    LaunchedEffect(s.phase) { if (s.phase == Phase.DONE) onSave() }
+
     BackHandler {
-        if (s.progress != null) {
-            // sedang proses otomatis: abaikan
+        if (s.progress != null || s.phase == Phase.DONE) {
+            // sedang memproses/menyimpan: abaikan
         } else if (s.phase == Phase.EDIT && !s.busy) {
             s.recrop()
-        } else if (s.phase == Phase.CROP && s.reEdit) {
-            s.skip()
         } else {
             confirmExit = true
         }
@@ -43,14 +39,17 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
 
     Column(Modifier.fillMaxSize().background(Color(0xFF121212)).padding(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { confirmExit = true }) { Text("✕", color = white, fontSize = 20.sp) }
+            TextButton(onClick = { confirmExit = true }, enabled = s.phase != Phase.DONE) {
+                Text("✕", color = white, fontSize = 20.sp)
+            }
             Text(
-                if (s.phase == Phase.REVIEW) "Review • ${s.results.size} halaman"
-                else "Halaman ${s.index + 1} / ${s.sources.size}",
+                when (s.phase) {
+                    Phase.CROP -> "Crop ${s.index + 1} / ${s.sources.size}"
+                    Phase.EDIT -> "Filter ${s.index + 1} / ${s.sources.size}"
+                    Phase.DONE -> "Menyimpan…"
+                },
                 color = white, modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onCamera) { Text("+ Kamera", color = ScanAccent) }
-            TextButton(onClick = onGallery) { Text("+ Galeri", color = ScanAccent) }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -69,33 +68,7 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                 s.phase == Phase.EDIT -> s.preview?.let { bmp ->
                     Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
-                else -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        itemsIndexed(s.results, key = { i, f -> f?.path ?: "n$i" }) { i, f ->
-                            Column {
-                                Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(Color(0xFF222222))) {
-                                    AsyncImage(
-                                        model = f, contentDescription = null, contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Text(
-                                        "${i + 1}", color = white, fontSize = 12.sp,
-                                        modifier = Modifier.align(Alignment.TopStart).background(Color(0x99000000)).padding(4.dp)
-                                    )
-                                }
-                                Row(Modifier.fillMaxWidth()) {
-                                    MiniBtn("‹", Modifier.weight(1f)) { s.movePage(i, -1) }
-                                    MiniBtn("›", Modifier.weight(1f)) { s.movePage(i, 1) }
-                                    MiniBtn("✎", Modifier.weight(1f)) { s.editPage(i) }
-                                    MiniBtn("✕", Modifier.weight(1f)) { s.removePage(i) }
-                                }
-                            }
-                        }
-                    }
-                }
+                else -> CircularProgressIndicator(color = Color.Cyan)
             }
 
             // Indikator live preview: muncul sebentar saat filter/slider diubah dan gambar dihitung ulang
@@ -120,7 +93,7 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                         Text("Auto-deteksi", color = white, fontSize = 13.sp)
                     }
                     OutlinedButton(onClick = { s.skip() }, contentPadding = pad, modifier = Modifier.weight(1f)) {
-                        Text(if (s.reEdit) "Batal" else "Lewati", color = white, fontSize = 13.sp)
+                        Text("Lewati", color = white, fontSize = 13.sp)
                     }
                     Button(onClick = { s.confirmCrop() }, colors = tealBtn, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Crop", fontSize = 13.sp)
@@ -186,27 +159,18 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { s.recrop() }) { Text("Crop ulang", color = white) }
-                    Button(onClick = { s.saveCurrent() }, colors = tealBtn, modifier = Modifier.weight(1f)) {
-                        Text(
-                            when {
-                                s.reEdit -> "Simpan"
-                                s.remaining > 0 -> "Simpan & lanjut (${s.index + 2}/${s.sources.size})"
-                                else -> "Simpan & selesai"
-                            }
-                        )
-                    }
+                    Button(
+                        onClick = { s.saveCurrent() }, colors = tealBtn, modifier = Modifier.weight(1f)
+                    ) { Text(if (s.remaining > 0) "Lanjut" else "Simpan") }
                 }
-                if (!s.reEdit && s.remaining > 0) {
-                    OutlinedButton(onClick = { s.saveCurrent(thenAuto = true) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Simpan & proses otomatis sisa (${s.remaining})", color = white)
+                if (s.remaining > 0) {
+                    OutlinedButton(onClick = { s.saveCurrent(saveRest = true) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Simpan", color = white)
                     }
                 }
             }
 
-            Phase.REVIEW -> Button(
-                onClick = onSave, colors = tealBtn, modifier = Modifier.fillMaxWidth(),
-                enabled = s.results.isNotEmpty()
-            ) { Text("Simpan dokumen (${s.results.size} halaman)") }
+            Phase.DONE -> Unit
         }
     }
 
@@ -227,11 +191,4 @@ fun ScanScreen(s: ScanSession, onCamera: () -> Unit, onGallery: () -> Unit, onSa
         },
         dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Lanjut scan") } }
     )
-}
-
-@Composable
-private fun MiniBtn(label: String, modifier: Modifier, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = modifier.height(34.dp), contentPadding = PaddingValues(0.dp)) {
-        Text(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
-    }
 }

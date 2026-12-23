@@ -128,7 +128,7 @@ fun App(
                 onFallback = { vm.cameraOpen.value = false; onSystemCamera() }
             )
         } else if (vm.scan.active) {
-            ScanScreen(vm.scan, onCamera = onScan, onGallery = onGallery, onSave = { vm.finishScan() })
+            ScanScreen(vm.scan, onSave = { vm.finishScan() })
         } else if (rsv != null) {
             RenameManagerScreen(vm, rsv.docId, onClose = { vm.renameScope.value = null })
         } else if (pickDoc != null) {

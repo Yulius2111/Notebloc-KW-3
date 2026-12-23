@@ -88,3 +88,9 @@ lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan an
 
 - Nama aplikasi menjadi **Notebloc kw3** (ikon di HP dan judul menu samping). Package name, kunci tanda tangan,
   dan folder Drive tetap, jadi bisa dipasang menimpa versi lama.
+
+## Versi 33 (zip v33)
+
+- Alur scan: crop semua halaman dulu, lalu filter satu per satu. **Lanjut** = halaman berikutnya;
+  **Simpan** = sisa halaman memakai gambar asli (tanpa filter), langsung jadi dokumen.
+- Layar Review dihapus; tombol + Kamera / + Galeri di layar scan dihapus.
