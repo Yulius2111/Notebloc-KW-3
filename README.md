@@ -1,4 +1,4 @@
-# Notebloc-KW (Kotlin native)
+# Notebloc KW2 (Kotlin native)
 
 Scanner: OpenCV (crop 8 titik, auto-deteksi sudut, filter Asli/Magic/Abu-abu/Hitam-Putih,
 hilangkan bayangan, luruskan, terang/kontras, pertajam).
@@ -78,3 +78,8 @@ lagi (main.yml harus diganti manual di repo sekali). Setiap ZIP baru: naikkan an
   Berlaku untuk bar atas, bar bawah, judul & info halaman di grid. Pilihan diingat.
 - Blur latar sungguhan hanya pada strip judul/info di grid halaman (butuh Android 12+); di bar atas/bawah efeknya
   warna transparan karena di belakangnya tidak ada gambar.
+
+## Versi 31 (zip v31)
+
+- Nama aplikasi menjadi **Notebloc KW2** (ikon di HP dan judul menu samping). Package name, kunci tanda tangan,
+  dan folder Drive `Notebloc KW Backups` tetap, jadi bisa dipasang menimpa versi lama.

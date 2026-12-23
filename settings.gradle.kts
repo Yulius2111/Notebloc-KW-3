@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Notebloc-KW"
+rootProject.name = "Notebloc-KW2"
 include(":app")
